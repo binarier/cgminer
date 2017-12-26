@@ -121,6 +121,12 @@ if HAS_KLONDIKE
 cgminer_SOURCES += driver-klondike.c
 endif
 
+if HAS_CLOVER10
+cgminer_SOURCES += driver-clover10.c driver-clover10.h
+cgminer_SOURCES += clover-crc.c clover-crc.h
+cgminer_SOURCES += spi-context.c spi-context.h
+endif
+
 if HAS_COINTERRA
 cgminer_SOURCES += driver-cointerra.c driver-cointerra.h
 endif

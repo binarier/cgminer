@@ -310,6 +310,18 @@ fi
 AM_CONDITIONAL([HAS_BLOCKERUPTER], [test x$blockerupter = xyes])
 
 
+clover10="no"
+
+AC_ARG_ENABLE([clover10],
+	[AC_HELP_STRING([--enable-clover10],[Compile support for Clover 10 (default disabled)])],
+	[clover10=$enableval]
+	)
+if test "x$clover10" = xyes; then
+	AC_DEFINE([USE_CLOVER10], [1], [Defined to 1 if Clover10 support is wanted])
+	drivercount=x$drivercount
+fi
+AM_CONDITIONAL([HAS_CLOVER10], [test x$clover10 = xyes])
+
 cointerra="no"
 
 AC_ARG_ENABLE([cointerra],
@@ -793,6 +805,12 @@ else
 	echo "  BlockErupter.ASICs...: Disabled"
 fi
 
+if test "x$clover10" = xyes; then
+	echo "  Clover10.ASICs.......: Enabled"
+else
+	echo "  Clover10.ASICs.......: Disabled"
+fi
+
 if test "x$cointerra" = xyes; then
 	echo "  Cointerra.ASICs......: Enabled"
 else
@@ -862,7 +880,7 @@ else
 fi
 
 #Add any new device to this, along with a no on the end of the test
-if test "x$avalon$avalon2$avalon4$avalon7$avalon_miner$bab$bflsc$bitforce$bitfury$blockerupter$hashfast$hashratio$icarus$klondike$knc$modminer$drillbit$minion$cointerra$bitmine_A1$ants1$ants2$ants3$sp10$sp30" = xnonononononononononononononononononononononononono; then
+if test "x$avalon$avalon2$avalon4$avalon7$avalon_miner$bab$bflsc$bitforce$bitfury$blockerupter$clover10$hashfast$hashratio$icarus$klondike$knc$modminer$drillbit$minion$cointerra$bitmine_A1$ants1$ants2$ants3$sp10$sp30" = xnononononononononononononononononononononononononono; then
 	echo
 	AC_MSG_ERROR([No mining devices configured in])
 	echo
@@ -886,4 +904,3 @@ echo
 echo "Installation...........: make install (as root if needed, with 'su' or 'sudo')"
 echo "  prefix...............: $prefix"
 echo
-
