@@ -98,7 +98,7 @@ bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_s
 	if (resp_size > 0)	//crc
 		length++;
 
-	dumpbin(LOG_WARNING, "SPI Send:", tx_buf, length);
+	//dumpbin(LOG_DEBUG, "SPI Send:", tx_buf, length);
 
 	if (chip->spi_mutex)
 		pthread_mutex_lock(chip->spi_mutex);
@@ -112,7 +112,7 @@ bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_s
 		return false;
 	}
 
-	dumpbin(LOG_WARNING, "SPI Recv:", rx_buf, length);
+	//dumpbin(LOG_DEBUG, "SPI Recv:", rx_buf, length);
 
 	int i=0;
 	while (!rx_buf[i] && i < length)
@@ -230,6 +230,8 @@ static void clover10_detect(bool hotplug)
 	if (hotplug)
 		return;
 
+	crcInit();
+
 	//process opts
 	// for (i=0; i<sizeof(clover10_chains) / sizeof(clover10_chains[0]); i++)
 	// {
@@ -274,6 +276,8 @@ static void clover10_detect(bool hotplug)
 
 bool init_chip(clover_chip_t *chip)
 {
+	write_register(chip, 0, 0x8);
+
 	if (!set_difficulty(chip, chip->device_diff))
 	{
 		applog(LOG_WARNING, "chip %s set difficulty failed, ignored", chip->name);
@@ -356,6 +360,8 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 	struct timeval now;
 	cgtime(&now);
 
+	cgsleep_ms(100);
+
 	if (!update_status(chip))
 	{
 		applog(LOG_ERR, "update status for chip %s failed", chip->name);
@@ -424,7 +430,7 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 	if (!chip->enabled)
 		return true;
 
-	if (chip->rxfifo < 8)
+	if (chip->rxfifo < 16)
 	{
 		struct work *work = get_queued(cgpu);
 
