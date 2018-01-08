@@ -198,6 +198,7 @@ static bool send_work(clover_chip_t *chip, struct work *work)
 	{
 		cmd = CMD_WRITE_WORK_WITH_FLUSH;
 		chip->flush = false;
+		applog(LOG_WARNING, "sending flush work");
 	}
 	if (!command_transfer(chip, CMD_WRITE_WORK, data, sizeof(data), 0, NULL))
 	{
@@ -480,6 +481,8 @@ static void clover10_flush_work(struct cgpu_info *cgpu)
 	clover_chip_t *chip = cgpu->device_data;
 
 	chip->flush = true;	//标记清空队列就可以了
+	chip->rxfifo = 0;	//直接清空队列计数，触发send work
+	applog(LOG_WARNING, "mark flush the queue");
 
 }
 
