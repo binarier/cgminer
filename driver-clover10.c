@@ -377,19 +377,46 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 			continue;
 		}
 
-		struct work *work = NULL;
-		int j;
-		for (j=0; j< sizeof(chip->works)/sizeof(chip->works[0]); j++)
+		if (cgpu->last_nonce == result.nonce)
 		{
-			if (chip->works[j] && chip->works[j]->midstate[0] == result.midstate0 && chip->works[j]->midstate[1] == result.midstate1)
-			{
-				work = chip->works[j];	//TODO，修改搜索顺序，避免midstate相同情况下的问题
-			}
+			applog(LOG_WARNING, "nonce duplicated[%08x]", result.nonce);
+			continue;
 		}
+
+		cgpu->last_nonce = result.nonce;
 
 		uint32_t core = result.nonce >> (32 - 7);
 
-		if (work == NULL || !submit_nonce(thr, work, result.nonce))
+		int j;
+		//从last_work_id向前搜索
+		int work_id = chip->last_work_id;
+		bool nonce_valid = false;
+		struct work *work = NULL;
+		for (j=0; j< CLOVER10_PENDING_WORKS; j++)
+		{
+			if (chip->works[work_id] && chip->works[work_id]->midstate[0] == result.midstate0 && chip->works[work_id]->midstate[1] == result.midstate1)
+			{
+				work = chip->works[work_id];
+				dumpwork(work, result.nonce);
+				if (test_nonce(work, result.nonce))
+				{
+					nonce_valid = true;
+					submit_tested_work(thr, work);
+					cgtime(&chip->last_nonce_time);	//only if the result is correct
+					chip->stat_ok_result++;
+
+					chip->core_results[core]++;
+					applog(LOG_DEBUG, "Submitting result from chip %s [%02x-%02x-%08x] of diff %d", chip->name, result.midstate0, result.midstate1, result.nonce, (int)share_diff(work));
+					nonces++;
+				}
+				//可能只是midstate前两字节重复，继续搜
+			}
+			work_id--;
+			if (work_id < 0)
+				work_id += CLOVER10_PENDING_WORKS;
+		}
+
+		if (!nonce_valid)
 		{
 			chip->core_errors[core]++;
 			applog(LOG_ERR, "%s from chip %s core %d, discarded [%d]. %02x-%02x-%08x",
@@ -406,17 +433,6 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 				chip->stat_err_not_found++;
 			else
 				chip->stat_err_invalid++;
-		}
-		else
-		{
-			cgtime(&chip->last_nonce_time);	//only if the result is correct
-			chip->stat_ok_result++;
-
-			chip->core_results[core]++;
-			applog(LOG_DEBUG, "Submitting result from chip %s [%02x-%02x-%08x] of diff %d", chip->name, result.midstate0, result.midstate1, result.nonce, (int)share_diff(work));
-			dumpwork(work, result.nonce);
-			nonces++;
-			// chip->total_results += chip->device_diff;
 		}
 	}
 
@@ -449,7 +465,7 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 		else
 		{
 			chip->works[chip->last_work_id] = work;
-			chip->last_work_id = (chip->last_work_id + 1) % (sizeof(chip->works)/sizeof(chip->works[0]));
+			chip->last_work_id = (chip->last_work_id + 1) % CLOVER10_PENDING_WORKS;
 		}
 		//always decrease avail to prevent stuck with one sick chip
 		chip->rxfifo++;
