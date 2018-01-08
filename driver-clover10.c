@@ -191,7 +191,8 @@ static bool send_work(clover_chip_t *chip, struct work *work)
 	uint8_t data[44];
 	memcpy(data, work->midstate, 32);
 	memcpy(data + 32, work->data + 64, 12);
-	dumpbin(LOG_DEBUG, "sending work:", data, sizeof(data));
+	//dumpbin(LOG_DEBUG, "sending work:", data, sizeof(data));
+	dumpwork(work, 0);
 
 	uint8_t cmd = CMD_WRITE_WORK;
 	if (chip->flush)
