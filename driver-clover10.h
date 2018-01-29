@@ -1,8 +1,9 @@
 #ifndef CLOVER10_H
 #define CLOVER10_H
 
-#define MAX_CMD_LENGTH 100
+#include "spi-context.h"
 
+#define MAX_CMD_LENGTH 100
 #define CMD_WRITE_REG 0x81
 #define CMD_READ_REG 0x42
 #define CMD_WRITE_WORK 0x24
@@ -13,10 +14,13 @@
 
 #define CLOVER10_WORK_FIFO_LENGTH 128
 #define CLOVER10_SPI_RETRY_COUNT 3
-#define CLOVER10_CORES_PER_CHIP 100
+#define CLOVER10_CORES_PER_CHIP 128
 #define CLOVER10_PENDING_WORKS 100
 
 #define CLOVER10_MAX_CHIPS_PER_CHAIN 100
+
+#define CLOVER10_XTAL_FREQ 24000000
+#define CLOVER10_SPI_MIN_SPEED 1000000
 
 typedef struct
 {
@@ -27,18 +31,24 @@ typedef struct
 
 typedef struct
 {
-	//configuration part
 	char *name;
+	struct spi_config spicfg;
+	int chips;
+	pthread_mutex_t spimutex;
+	struct spi_ctx *spi_ctx;
+} clover_chain_t;
+
+typedef struct
+{
+	//configuration part
+	char name[20];
 	uint8_t id;
-	int spi_bus;
-	int spi_cs;
 	uint32_t device_diff;
 	uint32_t device_freq;
+	clover_chain_t *chain;
 
 	//working part
 	bool enabled;
-	struct spi_ctx *spi_ctx;
-	pthread_mutex_t *spi_mutex;
 	uint8_t rxfifo;
 	uint8_t txfifo;
 	int last_work_id;
@@ -61,4 +71,8 @@ int stat_ok_result;
 
 
 } clover_chip_t;
+
+extern int opt_clover_spi_speed;
+extern int opt_clover_chain_speed;
+extern bool  opt_clover_fake_pow;
 #endif

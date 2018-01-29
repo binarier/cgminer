@@ -23,9 +23,21 @@
 
 
 pthread_mutex_t spi0mutex = PTHREAD_MUTEX_INITIALIZER;
-
-clover_chip_t clover10_chips[] = {
-		{ .name = "0.0", .id = 1, .spi_bus = 0, .spi_cs = 0, .spi_mutex = &spi0mutex, .device_diff = 1, .device_freq = 100},
+int opt_clover_spi_speed = CLOVER10_SPI_MIN_SPEED;
+int opt_clover_chain_speed = 0;
+bool  opt_clover_fake_pow = false;
+clover_chain_t clover10_chains[] = {
+		{
+				.name = "0",
+				.chips = 21,
+				.spicfg = {
+						.bus = 0,
+						.cs_line = 0,
+						.bits = 8,
+						.mode = SPI_MODE_3,
+				},
+				.spimutex = PTHREAD_MUTEX_INITIALIZER,
+		}
 };
 
 // -------- Utils  --------------
@@ -40,6 +52,7 @@ static void dumpbin(int level, char *prefix, uint8_t *buff, int len)
 static void dumpwork(struct work *work, uint32_t nonce)
 {
 	// if (opt_hfr_dump_work)
+/*
 	{
 		uint8_t data[44];
 		memcpy(data, work->midstate, 32);
@@ -51,6 +64,7 @@ static void dumpwork(struct work *work, uint32_t nonce)
 		free(hash);
 		free(send);
 	}
+*/
 }
 
 bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_size, int resp_size, void *result_buf)
@@ -94,17 +108,15 @@ bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_s
 	buf += sizeof(c);
 
 	//transfer
-	int length = sizeof(cmd_prem) + sizeof(cmd) + req_size + sizeof(crc) + CLOVER10_SPI_DUMMY_MAX + /* ack */ sizeof(cmd) + resp_size;
+	int length = sizeof(cmd_prem) + /* id */ + 1 + sizeof(cmd) + req_size + sizeof(crc) + CLOVER10_SPI_DUMMY_MAX + /* ack */ sizeof(cmd) + resp_size;
 	if (resp_size > 0)	//crc
 		length++;
 
-	//dumpbin(LOG_DEBUG, "SPI Send:", tx_buf, length);
+	dumpbin(LOG_DEBUG, "SPI Send:", tx_buf, length);
 
-	if (chip->spi_mutex)
-		pthread_mutex_lock(chip->spi_mutex);
-	int spi_result = spi_transfer(chip->spi_ctx, tx_buf, rx_buf, length);
-	if (chip->spi_mutex)
-					 pthread_mutex_unlock(chip->spi_mutex);
+	pthread_mutex_lock(&chip->chain->spimutex);
+	int spi_result = spi_transfer(chip->chain->spi_ctx, tx_buf, rx_buf, length);
+	pthread_mutex_unlock(&chip->chain->spimutex);
 
 	if (!spi_result)
 	{
@@ -112,15 +124,17 @@ bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_s
 		return false;
 	}
 
-	//dumpbin(LOG_DEBUG, "SPI Recv:", rx_buf, length);
+	dumpbin(LOG_DEBUG, "SPI Recv:", rx_buf, length);
 
-	int i=0;
+	int i=sizeof(cmd_prem) + /* id */ + 1 + sizeof(cmd) + req_size + sizeof(crc);
+	applog(LOG_DEBUG, "i:%d", i);
 	while (!rx_buf[i] && i < length)
 		i++;
 	if (i >= length)
 		return false;
 
 	//ack
+	applog(LOG_DEBUG, "rx:%02x, i:%d", rx_buf[i], i);
 	if (cmd != rx_buf[i])
 	{
 		applog(LOG_ERR, "SPI transfer failed, ACK not found:0x%02x", cmd);
@@ -130,13 +144,12 @@ bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_s
 	if (resp_size > 0)
 	{
 		memcpy(result_buf, rx_buf + i + 1, resp_size);
-	}
-
-	crc result_crc = crcFast(rx_buf + i + 1, resp_size);
-	if (result_crc != rx_buf[i + 1 + resp_size])
-	{
-		applog(LOG_ERR, "SPI transfer failed, result CRC error:0x%02x ==> 0x%02x", result_crc, rx_buf[i + 1 + resp_size]);
-		return false;
+		crc result_crc = crcFast(rx_buf + i + 1, resp_size);
+		if (result_crc != rx_buf[i + 1 + resp_size])
+		{
+			applog(LOG_ERR, "SPI transfer failed, result CRC error:0x%02x ==> 0x%02x", result_crc, rx_buf[i + 1 + resp_size]);
+			return false;
+		}
 	}
 
 	return true;
@@ -186,6 +199,16 @@ static bool set_difficulty(clover_chip_t *chip, uint32_t diff)
 	return true;
 }
 
+static bool set_speed(clover_chip_t *chip, int speed)
+{
+	if (!write_register(chip, 0x2, CLOVER10_XTAL_FREQ/speed  - 1))
+	{
+		applog(LOG_WARNING, "chip %s set spi speed failed", chip->name);
+		return false;
+	}
+	return true;
+}
+
 static bool send_work(clover_chip_t *chip, struct work *work)
 {
 	uint8_t data[44];
@@ -228,74 +251,95 @@ bool read_nonce(clover_chip_t *chip, clover_result_t *result)
 static void clover10_detect(bool hotplug)
 {
 	bool found = false;
-	int i;
+	int i, j;
 	if (hotplug)
 		return;
 
 	crcInit();
 
-	//process opts
-	// for (i=0; i<sizeof(clover10_chains) / sizeof(clover10_chains[0]); i++)
-	// {
-	// 	g_chips[i].opt_voltage = opt_hfr_voltage;
-	// 	g_chips[i].opt_freq = opt_hfr_freq;
-	// }
-
-	//setup chips
-	for (i=0; i<sizeof(clover10_chips) / sizeof(clover10_chips[0]); i++)
+	for (i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
 	{
-		clover_chip_t *chip = &clover10_chips[i];
+		clover_chain_t *chain = &clover10_chains[i];
 
-		applog(LOG_WARNING, "setting up chain %s", chip->name);
-
-		//SPI
-		struct spi_config spi_config = {0};
-		spi_config.bus = chip->spi_bus;
-		spi_config.cs_line = chip->spi_cs;
-		spi_config.bits = 8;
-		spi_config.mode = SPI_MODE_3;
-		spi_config.speed = 1000;
-		if ((chip->spi_ctx = spi_init(&spi_config)) == NULL)
+		//reset spi speed
+		chain->spicfg.speed = CLOVER10_SPI_MIN_SPEED;
+		chain->spi_ctx = spi_init(&chain->spicfg);
+		if (chain->spi_ctx == NULL)
 		{
-			applog(LOG_ERR, "chip %s SPI init failed:%s", chip->name, strerror(errno));
+			applog(LOG_ERR, "SPI %d.%d init failed:%s", chain->spicfg.bus, chain->spicfg.cs_line,  strerror(errno));
 			continue;
 		}
 
-		//create cgpu for the chip
-		struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
-		cgpu->drv = &clover10_drv;
-		cgpu->name = "C10";
-		cgpu->threads = 1;
-		cgpu->device_data = chip;
-		add_cgpu(cgpu);
-		found = true;
+		clover_chip_t *chips = calloc(chain->chips, sizeof(clover_chip_t));
 
-		cgsleep_ms(5);
+		//init chip struct and reset spi speed and set spi speed if needed
+		for (j=chain->chips-1; j>=0; j--)
+		{
+			clover_chip_t *chip = &chips[j];
+			chip->id = j + 1;
+			chip->device_diff = 1;
+			chip->device_freq = 100;
+			chip->chain = chain;
+			sprintf(chip->name, "C10-%d.%d", i, chip->id);
+
+			set_speed(chip, CLOVER10_SPI_MIN_SPEED);
+		}
+
+		//reinit spi if specified higher speed
+		if (opt_clover_chain_speed == 0)
+			opt_clover_chain_speed = opt_clover_spi_speed;
+		applog(LOG_INFO, "Setting chain %d speed to %d", i, opt_clover_chain_speed);
+		if (opt_clover_chain_speed > CLOVER10_SPI_MIN_SPEED)
+		{
+			for (j=0; j<chain->chips; j++)
+				set_speed(&chips[j], opt_clover_chain_speed);
+		}
+
+		if (opt_clover_spi_speed > CLOVER10_SPI_MIN_SPEED)
+		{
+			spi_exit(chain->spi_ctx);
+			chain->spicfg.speed = opt_clover_spi_speed;
+			chain->spi_ctx = spi_init(&chain->spicfg);
+		}
+
+		for (j=0;j<chain->chips;j++)
+		{
+			clover_chip_t *chip = &chips[j];
+			applog(LOG_INFO, "setting up chip %s", chip->name);
+
+			if (!write_register(chip, 0, 0x8))
+			{
+				applog(LOG_WARNING, "chip %s reset failed, ignored", chip->name);
+				continue;
+			}
+
+			if (!set_difficulty(chip, chip->device_diff))
+			{
+				applog(LOG_WARNING, "chip %s set difficulty failed, ignored", chip->name);
+				continue;
+			}
+
+			//create cgpu for the chip
+			struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
+			cgpu->drv = &clover10_drv;
+			cgpu->name = "C10";
+			cgpu->threads = 1;
+			cgpu->device_data = chip;
+			add_cgpu(cgpu);
+			found = true;
+
+			cgsleep_ms(5);
+		}
 	}
-
 	return;
 }
 
 bool init_chip(clover_chip_t *chip)
 {
-	write_register(chip, 0, 0x8);
-
-	if (!set_difficulty(chip, chip->device_diff))
-	{
-		applog(LOG_WARNING, "chip %s set difficulty failed, ignored", chip->name);
-		return false;
-	}
 
 	// cgtime(&chip->core_poll_time);
 
 	return true;
-}
-
-static void stop_device(clover_chip_t *chip)
-{
-	// disable_all_cores(chip);
-	// reset_chip(chip);
-
 }
 
 static void hfr_reinit_device(struct cgpu_info *cgpu)

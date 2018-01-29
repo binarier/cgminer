@@ -94,6 +94,10 @@ char *curly = ":D";
 #include "driver-bflsc.h"
 #endif
 
+#ifdef USE_CLOVER10
+#include "driver-clover10.h"
+#endif
+
 #ifdef USE_SP10
 #include "driver-spondoolies-sp10.h"
 #endif
@@ -1615,6 +1619,18 @@ static struct opt_table opt_config_table[] = {
         OPT_WITH_ARG("--bet-clk",
                      opt_set_intval, opt_show_intval, &opt_bet_clk,
                      "Set Block Erupter clock"),
+#endif
+#ifdef USE_CLOVER10
+        OPT_WITH_ARG("--clover-spi-speed",
+                     opt_set_intval, opt_show_intval, &opt_clover_spi_speed,
+                     "Set SPI Speed in Hz"),
+		OPT_WITH_ARG("--clover-chain-speed",
+					 opt_set_intval, opt_show_intval, &opt_clover_chain_speed,
+					 "Set Daisy-chain Speed in Hz"),
+		OPT_WITHOUT_ARG("--clover-fake-pow",
+				opt_set_bool, &opt_clover_fake_pow,
+				"fake pow for verifaction"),
+
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",
@@ -4752,10 +4768,29 @@ static void regen_hash(struct work *work)
 	unsigned char swap[80];
 	uint32_t *swap32 = (uint32_t *)swap;
 	unsigned char hash1[32];
+	sha256_ctx ctx;
 
 	flip80(swap32, data32);
+	
+#ifdef USE_CLOVER10
+	if (opt_clover_fake_pow)
+	{
+		sha256_init(&ctx);
+		sha256_update(&ctx, swap, 64);
+		memcpy(work->hash, ctx.h, 32);
+	
+		uint32_t *t = (uint32_t *)(work->hash);
+		uint32_t n = 0;
+		int i;
+		for (i=0;i<8;i++)
+			n ^= t[i];
+		t[7] = n ^ data32[19];
+		return;
+	}
+#endif
 	sha256(swap, 80, hash1);
 	sha256(hash1, 32, (unsigned char *)(work->hash));
+
 }
 
 static bool cnx_needed(struct pool *pool);
