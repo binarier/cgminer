@@ -1424,6 +1424,8 @@ struct work {
 	struct timeval	tv_work_start;
 	struct timeval	tv_work_found;
 	char		getwork_mode;
+
+	struct work *couple_work;
 };
 
 #ifdef USE_MODMINER

@@ -7284,8 +7284,15 @@ bool submit_nonce2_nonce(struct thr_info *thr, struct pool *pool, struct pool *r
  * from the pool. This will keep generating work while a pool is down so we use
  * other means to detect when the pool has died in stratum_thread */
 #define N 10000000
-static uint64_t nonce2s[N][2] = {0};
-static char * current_job_id = NULL;
+
+typedef struct
+{
+	uint64_t nonce2;
+	uint32_t root;		//last 32 bit of merkle root
+	uint32_t valid;
+}nonce2_t;
+
+static nonce2_t nonce2s[N] = {0};
 
 static void gen_merkle_root_by_nonce2(struct pool *pool, uint64_t nonce2, unsigned char *merkle_root)
 {
@@ -7311,36 +7318,41 @@ static void gen_merkle_root_by_nonce2(struct pool *pool, uint64_t nonce2, unsign
 	swap32 = (uint32_t *)merkle_root;
 	flip32(swap32, data32);
 }
-static void gen_stratum_work2(struct pool *pool, struct work *worka, struct work *workb)
+static void gen_stratum_work2(struct pool *pool, struct work *work)
 {
 	unsigned char merkle_root[32];
 	uint32_t *data32;
 	int i;
+	struct work *worka = work;
+	struct work *workb = make_work();
 
+	worka->couple_work = workb;
+
+	cg_wlock(&pool->data_lock);
 	while (42)
 	{
-		cg_wlock(&pool->data_lock);
-
 		uint64_t nonce2 = pool->nonce2++;
 		//cg_dwlock(&pool->data_lock);
 		gen_merkle_root_by_nonce2(pool, nonce2, merkle_root);
 		data32 = (uint32_t *)merkle_root;
 
 		//start
-		uint32_t r = data32[7];
-		int addr = r % N;
-		if ((uint32_t)nonce2s[addr][1] == r)
+		uint32_t root = data32[7];
+		uint32_t addr = root % N;
+		if (nonce2s[addr].valid && nonce2s[addr].root == root)
 		{
 			//got
 			worka->nonce2 = nonce2;
-			workb->nonce2 = nonce2s[addr][0];
+			workb->nonce2 = nonce2s[addr].nonce2;
 			worka->nonce2_len = workb->nonce2_len = pool->n2size;
+			nonce2s[addr].valid = 0;
 			break;
 		}
 		else
 		{
-			nonce2s[addr][1] = r;
-			nonce2s[addr][0] = nonce2;
+			nonce2s[addr].root = root;
+			nonce2s[addr].nonce2 = nonce2;
+			nonce2s[addr].valid = 1;
 		}
 		//end
 	}
@@ -10370,10 +10382,10 @@ begin_bench:
 //				applog(LOG_DEBUG, "Generated stratum work");
 //				stage_work(work);
 
-				struct work *workb = make_work();
-				gen_stratum_work2(pool, work, workb);
+				//struct work *workb = make_work();
+				gen_stratum_work2(pool, work);
 				stage_work(work);
-				stage_work(workb);
+				//stage_work(workb);
 			}
 			continue;
 		}

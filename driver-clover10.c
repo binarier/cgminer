@@ -485,6 +485,21 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 	return ((int64_t)nonces << 32) * chip->device_diff;
 }
 
+static void reg_and_send(clover_chip_t* chip, struct cgpu_info* cgpu, struct work* work) {
+	if (chip->works[chip->last_work_id]) {
+		work_completed(cgpu, chip->works[chip->last_work_id]);
+		chip->works[chip->last_work_id] = NULL;
+	}
+	if (!send_work(chip, work)) {
+		applog(LOG_ERR, "write work to chip %s failed", chip->name);
+	} else {
+		chip->works[chip->last_work_id] = work;
+		chip->last_work_id = (chip->last_work_id + 1) % CLOVER10_PENDING_WORKS;
+	}
+	//always decrease avail to prevent stuck with one sick chip
+	chip->rxfifo++;
+}
+
 static bool clover10_queue_full(struct cgpu_info *cgpu)
 {
 	char data[44];
@@ -492,30 +507,15 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 	if (!chip->enabled)
 		return true;
 
-	if (chip->rxfifo < 16)
+	if (chip->rxfifo <= 14)
 	{
 		struct work *work = get_queued(cgpu);
 
 		if (!work)
 			return false;
 
-		if (chip->works[chip->last_work_id])
-		{
-			work_completed(cgpu, chip->works[chip->last_work_id]);
-			chip->works[chip->last_work_id] = NULL;
-		}
-		if (!send_work(chip, work))
-		{
-			applog(LOG_ERR, "write work to chip %s failed", chip->name);
-		}
-		else
-		{
-			chip->works[chip->last_work_id] = work;
-			chip->last_work_id = (chip->last_work_id + 1) % CLOVER10_PENDING_WORKS;
-		}
-		//always decrease avail to prevent stuck with one sick chip
-		chip->rxfifo++;
-
+		reg_and_send(chip, cgpu, work);
+		reg_and_send(chip, cgpu, work->couple_work);
 		return false;
 	}
 	return true;
