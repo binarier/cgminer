@@ -187,7 +187,8 @@ uint64_t global_hashrate;
 unsigned long global_quota_gcd = 1;
 time_t last_getwork;
 int opt_pool_fallback = 120;
-
+uint64_t temp_boost_usec = 0;
+uint32_t temp_boost_count = 0;
 #if defined(USE_USBUTILS)
 int nDevs;
 #endif
@@ -7326,6 +7327,7 @@ static void gen_stratum_work2(struct pool *pool, struct work *work)
 	int i;
 	struct work *worka = work;
 	struct work *workb = make_work();
+	struct timeval tv_start, tv_end;
 
 	worka->couple_work = workb;
 
@@ -7341,6 +7343,7 @@ static void gen_stratum_work2(struct pool *pool, struct work *work)
 		free(current_job_id);
 		current_job_id = strdup(pool->swork.job_id);
 	}
+	cgtime(&tv_start);
 	while (42)
 	{
 		uint64_t nonce2 = pool->nonce2++;
@@ -7369,6 +7372,9 @@ static void gen_stratum_work2(struct pool *pool, struct work *work)
 		//end
 	}
 	cg_dwlock(&pool->data_lock);
+	cgtime(&tv_end);
+	temp_boost_usec += (tv_end.tv_sec - tv_start.tv_sec) * 1000000l + (tv_end.tv_usec - tv_start.tv_usec);
+	temp_boost_count += 2;
 
 	/* Copy the data template from header_bin */
 	gen_merkle_root_by_nonce2(pool, worka->nonce2, merkle_root);
@@ -9130,6 +9136,10 @@ void print_summary(void)
 	applog(LOG_WARNING, "Work items generated locally: %d", local_work);
 	applog(LOG_WARNING, "Submitting work remotely delay occasions: %d", total_ro);
 	applog(LOG_WARNING, "New blocks detected on network: %d\n", new_blocks);
+
+	applog(LOG_WARNING, "boost count: %d", temp_boost_count);
+	applog(LOG_WARNING, "boost usec: %lu", temp_boost_usec);
+	applog(LOG_WARNING, "boost rate: %.2f  work / sec", temp_boost_count * 1000000.0 / temp_boost_usec);
 
 	if (total_pools > 1) {
 		for (i = 0; i < total_pools; i++) {
