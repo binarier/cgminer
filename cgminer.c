@@ -7293,6 +7293,7 @@ typedef struct
 }nonce2_t;
 
 static nonce2_t nonce2s[N] = {0};
+static char *current_job_id;
 
 static void gen_merkle_root_by_nonce2(struct pool *pool, uint64_t nonce2, unsigned char *merkle_root)
 {
@@ -7329,6 +7330,17 @@ static void gen_stratum_work2(struct pool *pool, struct work *work)
 	worka->couple_work = workb;
 
 	cg_wlock(&pool->data_lock);
+	if (!current_job_id)
+	{
+		current_job_id = strdup(pool->swork.job_id);
+	}
+	else if (strcmp(current_job_id, pool->swork.job_id))
+	{
+		applog(LOG_WARNING, "new jobid");
+		memset(nonce2s, 0, sizeof(nonce2s));
+		free(current_job_id);
+		current_job_id = strdup(pool->swork.job_id);
+	}
 	while (42)
 	{
 		uint64_t nonce2 = pool->nonce2++;
