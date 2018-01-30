@@ -9137,8 +9137,8 @@ void print_summary(void)
 	applog(LOG_WARNING, "Submitting work remotely delay occasions: %d", total_ro);
 	applog(LOG_WARNING, "New blocks detected on network: %d\n", new_blocks);
 
-	applog(LOG_WARNING, "boost count: %d", temp_boost_count);
-	applog(LOG_WARNING, "boost usec: %lu", temp_boost_usec);
+	applog(LOG_WARNING, "boost count: %u", temp_boost_count);
+	applog(LOG_WARNING, "boost usec: %"PRIu64, temp_boost_usec);
 	applog(LOG_WARNING, "boost rate: %.2f  work / sec", temp_boost_count * 1000000.0 / temp_boost_usec);
 
 	if (total_pools > 1) {
