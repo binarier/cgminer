@@ -487,7 +487,14 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 
 static void reg_and_send(clover_chip_t* chip, struct cgpu_info* cgpu, struct work* work) {
 	if (chip->works[chip->last_work_id]) {
-		work_completed(cgpu, chip->works[chip->last_work_id]);
+		if (chip->works[chip->last_work_id]->couple_work)
+		{
+			work_completed(cgpu, chip->works[chip->last_work_id]);
+		}
+		else
+		{
+			free(chip->works[chip->last_work_id]);
+		}
 		chip->works[chip->last_work_id] = NULL;
 	}
 	if (!send_work(chip, work)) {
