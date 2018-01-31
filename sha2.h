@@ -66,5 +66,6 @@ void sha256_update(sha256_ctx *ctx, const unsigned char *message,
 void sha256_final(sha256_ctx *ctx, unsigned char *digest);
 void sha256(const unsigned char *message, unsigned int len,
             unsigned char *digest);
+void sha256_block_data_order (uint32_t *ctx, const void *in, size_t num);
 
 #endif /* !SHA2_H */

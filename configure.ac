@@ -50,6 +50,7 @@ AC_PROG_CC
 gl_EARLY
 AC_PROG_GCC_TRADITIONAL
 AM_PROG_CC_C_O
+AM_PROG_AS
 
 # This breaks autoreconf so disable it
 # LT_INIT([disable-shared])

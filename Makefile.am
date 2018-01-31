@@ -125,6 +125,7 @@ if HAS_CLOVER10
 cgminer_SOURCES += driver-clover10.c driver-clover10.h
 cgminer_SOURCES += clover-crc.c clover-crc.h
 cgminer_SOURCES += spi-context.c spi-context.h
+cgminer_SOURCES += sha256-armv8-aarch64.S
 endif
 
 if HAS_COINTERRA
