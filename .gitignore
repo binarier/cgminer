@@ -40,6 +40,8 @@ cgminer
 cgminer.exe
 minerd
 minerd.exe
+benchmark
+benchmark.exe
 *.o
 *.bin
 
