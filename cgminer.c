@@ -189,6 +189,7 @@ time_t last_getwork;
 int opt_pool_fallback = 120;
 uint64_t temp_boost_usec = 0;
 uint32_t temp_boost_count = 0;
+uint32_t temp_boost_merkle = 0;
 #if defined(USE_USBUTILS)
 int nDevs;
 #endif
@@ -7284,7 +7285,7 @@ bool submit_nonce2_nonce(struct thr_info *thr, struct pool *pool, struct pool *r
 /* Generates stratum based work based on the most recent notify information
  * from the pool. This will keep generating work while a pool is down so we use
  * other means to detect when the pool has died in stratum_thread */
-#define N 10000000
+#define N 100000000
 
 typedef struct
 {
@@ -7324,17 +7325,18 @@ static void gen_stratum_work2(struct pool *pool, struct work *work)
 {
 	unsigned char merkle_root[32];
 	uint32_t *data32;
-	int i;
+	int i,k;
 	struct work *worka = work;
 	struct work *workb = make_work();
 	struct timeval tv_start, tv_end;
-
+	bool first=false;
 	worka->couple_work = workb;
 
 	cg_wlock(&pool->data_lock);
 	if (!current_job_id)
 	{
 		current_job_id = strdup(pool->swork.job_id);
+		first = true;
 	}
 	else if (strcmp(current_job_id, pool->swork.job_id))
 	{
@@ -7342,8 +7344,10 @@ static void gen_stratum_work2(struct pool *pool, struct work *work)
 		memset(nonce2s, 0, sizeof(nonce2s));
 		free(current_job_id);
 		current_job_id = strdup(pool->swork.job_id);
+		first = true;
 	}
 	cgtime(&tv_start);
+	for (k=0;k<8;k++)
 	while (42)
 	{
 		uint64_t nonce2 = pool->nonce2++;
@@ -7361,6 +7365,16 @@ static void gen_stratum_work2(struct pool *pool, struct work *work)
 			workb->nonce2 = nonce2s[addr].nonce2;
 			worka->nonce2_len = workb->nonce2_len = pool->n2size;
 			nonce2s[addr].valid = 0;
+
+if (first)
+{
+	struct timeval e;
+	cgtime(&e);
+	int usec = (e.tv_sec - tv_start.tv_sec) * 1000000 + (e.tv_usec - tv_start.tv_usec);
+	applog(LOG_WARNING, "first work pair used %d useconds", usec);
+	first = false;
+	
+}
 			break;
 		}
 		else
@@ -7370,6 +7384,7 @@ static void gen_stratum_work2(struct pool *pool, struct work *work)
 			nonce2s[addr].valid = 1;
 		}
 		//end
+		temp_boost_merkle++;
 	}
 	cg_dwlock(&pool->data_lock);
 	cgtime(&tv_end);
@@ -9140,6 +9155,8 @@ void print_summary(void)
 	applog(LOG_WARNING, "boost count: %u", temp_boost_count);
 	applog(LOG_WARNING, "boost usec: %"PRIu64, temp_boost_usec);
 	applog(LOG_WARNING, "boost rate: %.2f  work / sec", temp_boost_count * 1000000.0 / temp_boost_usec);
+	applog(LOG_WARNING, "boost merkle: %"PRIu32, temp_boost_merkle);
+	applog(LOG_WARNING, "boost rate: %.2f  merkle / sec", temp_boost_merkle* 1000000.0 / temp_boost_usec);
 
 	if (total_pools > 1) {
 		for (i = 0; i < total_pools; i++) {

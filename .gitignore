@@ -43,6 +43,7 @@ minerd.exe
 benchmark
 benchmark.exe
 *.o
+*.lo
 *.bin
 
 autom4te.cache

@@ -128,6 +128,7 @@ void sha256_transf(sha256_ctx *ctx, const unsigned char *message,
         }
     }
 #else
+    if (block_nb >0)
     sha256_block_data_order(ctx->h, message, block_nb);
 #endif
 }

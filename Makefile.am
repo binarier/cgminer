@@ -25,6 +25,7 @@ EXTRA_DIST	= example.conf linux-usb-cgminer \
 SUBDIRS		= lib compat ccan
 
 cgminer_CPPFLAGS = $(PTHREAD_FLAGS) -fno-strict-aliasing $(JANSSON_CPPFLAGS) $(USBUTILS_CPPFLAGS) $(LIBCURL_CPPFLAGS)
+benchmark_CPPFLAGS = $(JANSSON_CPPFLAGS)
 
 bin_PROGRAMS	= cgminer benchmark
 
@@ -194,5 +195,6 @@ cgminer_SOURCES += driver-blockerupter.c driver-blockerupter.h
 endif
 
 benchmark_SOURCES := benchmark.c
-benchmark_SOURCES += sha2.c sha2.h
+benchmark_SOURCES += sha2.c sha2.h 
+benchmark_SOURCES += sha256-armv8-aarch64.S
 

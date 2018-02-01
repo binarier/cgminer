@@ -13,7 +13,7 @@ void sha256test(int n)
 	strncpy(buf, "1234567890123456789012345678901234567890123456789012345678901234", 64);
 
 	printf("double-sha256 iteration count: %d \n", n);
-	uint32_t *p = (uint32_t *)buf+16;
+	uint32_t *p = (uint32_t *)(buf+16);
 
 	for (i=0; i<n; i++)
 	{

@@ -29,7 +29,7 @@ bool  opt_clover_fake_pow = false;
 clover_chain_t clover10_chains[] = {
 		{
 				.name = "0",
-				.chips = 21,
+				.chips = 1,
 				.spicfg = {
 						.bus = 0,
 						.cs_line = 0,
@@ -51,8 +51,16 @@ static void dumpbin(int level, char *prefix, uint8_t *buff, int len)
 
 static void dumpwork(struct work *work, uint32_t nonce)
 {
-	// if (opt_hfr_dump_work)
 /*
+		uint8_t data[44];
+		memcpy(data, work->midstate, 32);
+		memcpy(data + 32, work->data + 64, 12);
+		char *send1 = bin2hex(work->midstate, 32);
+		char *send2 = bin2hex(work->data + 64, 12);
+		applog(LOG_WARNING, "WorkDump - send[%s][%s]", send1, send2);
+		free(send1);
+		free(send2);
+	// if (opt_hfr_dump_work)
 	{
 		uint8_t data[44];
 		memcpy(data, work->midstate, 32);
@@ -386,6 +394,8 @@ static bool update_status(clover_chip_t *chip)
 		return false;
 	chip->rxfifo = status & 0xff;
 	chip->txfifo = (status >> 8) & 0xf;
+	if (chip->rxfifo < 4)
+		applog(LOG_WARNING, "chip %s low rxfifo : %d", chip->name, chip->rxfifo);
 	return true;
 }
 
@@ -406,7 +416,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 	struct timeval now;
 	cgtime(&now);
 
-	cgsleep_ms(100);
+//	cgsleep_ms(100);
 
 	if (!update_status(chip))
 	{
