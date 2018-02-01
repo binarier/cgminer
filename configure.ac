@@ -611,6 +611,18 @@ fi
 AC_SUBST(LIBCURL_LIBS)
 AM_CONDITIONAL([STATIC_CURL], [test x$static_curl = xyes])
 
+armv8_crypto="no"
+
+AC_ARG_ENABLE([armv8crypto],
+	[AC_HELP_STRING([--enable-armv8crypto],[Enable crypto extenstion of ARMv8 for sha256])],
+	[armv8_crypto=$enableval]
+)
+
+if test "x$armv8_crypto" != xno; then
+	AC_DEFINE([HAVE_ARMV8_CRYPTO], [1], [Defined to 1 if armv8 crypto extension support is wanted])
+fi
+AM_CONDITIONAL([USE_ARMV8_CRYPTO], [test x$armv8_crypto = xyes])
+
 libsystemd="no"
 
 AC_ARG_ENABLE([libsystemd],

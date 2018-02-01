@@ -70,6 +70,10 @@ if WANT_CRC16
 cgminer_SOURCES += crc16.c crc.h
 endif
 
+if HAVE_ARMV8_CRYPTO
+cgminer_SOURCES += sha256-armv8-aarch64.S
+endif
+
 # Device drivers
 if HAS_AVALON
 cgminer_SOURCES += driver-avalon.c driver-avalon.h
@@ -126,7 +130,6 @@ if HAS_CLOVER10
 cgminer_SOURCES += driver-clover10.c driver-clover10.h
 cgminer_SOURCES += clover-crc.c clover-crc.h
 cgminer_SOURCES += spi-context.c spi-context.h
-cgminer_SOURCES += sha256-armv8-aarch64.S
 endif
 
 if HAS_COINTERRA
@@ -196,5 +199,6 @@ endif
 
 benchmark_SOURCES := benchmark.c
 benchmark_SOURCES += sha2.c sha2.h 
+if HAVE_ARMV8_CRYPTO
 benchmark_SOURCES += sha256-armv8-aarch64.S
-
+endif

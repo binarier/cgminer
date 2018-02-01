@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdint.h>
+#include "config.h"
 
 #include "sha2.h"
 #include "util.h"
