@@ -1624,11 +1624,14 @@ static struct opt_table opt_config_table[] = {
 #endif
 #ifdef USE_CLOVER10
         OPT_WITH_ARG("--clover-spi-speed",
-                     opt_set_intval, opt_show_intval, &opt_clover_spi_speed,
+        			opt_set_uintval, opt_show_intval, &opt_clover_spi_speed,
                      "Set SPI Speed in Hz"),
 		OPT_WITH_ARG("--clover-chain-speed",
-					 opt_set_intval, opt_show_intval, &opt_clover_chain_speed,
+					opt_set_uintval, opt_show_intval, &opt_clover_chain_speed,
 					 "Set Daisy-chain Speed in Hz"),
+		OPT_WITH_ARG("--clover-ntime-offset",
+					opt_set_uintval, opt_show_intval, &opt_clover_ntime_offset,
+					 "Set max ntime offset"),
 		OPT_WITHOUT_ARG("--clover-fake-pow",
 				opt_set_bool, &opt_clover_fake_pow,
 				"fake pow for verifaction"),

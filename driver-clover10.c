@@ -26,6 +26,7 @@ pthread_mutex_t spi0mutex = PTHREAD_MUTEX_INITIALIZER;
 int opt_clover_spi_speed = CLOVER10_SPI_MIN_SPEED;
 int opt_clover_chain_speed = 0;
 bool  opt_clover_fake_pow = false;
+int opt_clover_ntime_offset = 60;
 clover_chain_t clover10_chains[] = {
 		{
 				.name = "0",
@@ -325,6 +326,12 @@ static void clover10_detect(bool hotplug)
 			if (!set_difficulty(chip, chip->device_diff))
 			{
 				applog(LOG_WARNING, "chip %s set difficulty failed, ignored", chip->name);
+				continue;
+			}
+
+			if (!write_register(chip, 0xd, opt_clover_ntime_offset))
+			{
+				applog(LOG_WARNING, "chip %s set ntime offset failed, ignored", chip->name);
 				continue;
 			}
 

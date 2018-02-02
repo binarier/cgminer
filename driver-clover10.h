@@ -76,4 +76,5 @@ int stat_ok_result;
 extern int opt_clover_spi_speed;
 extern int opt_clover_chain_speed;
 extern bool  opt_clover_fake_pow;
+extern int opt_clover_ntime_offset;
 #endif
