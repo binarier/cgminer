@@ -15,7 +15,7 @@
 #define CLOVER10_WORK_FIFO_LENGTH 128
 #define CLOVER10_SPI_RETRY_COUNT 3
 #define CLOVER10_CORES_PER_CHIP 128
-#define CLOVER10_PENDING_WORKS 100
+#define CLOVER10_PENDING_WORKS 20
 
 #define CLOVER10_MAX_CHIPS_PER_CHAIN 100
 
@@ -27,6 +27,7 @@ typedef struct
 	uint8_t midstate0;
 	uint8_t midstate1;
 	uint32_t nonce;
+	uint32_t ntime;
 } clover_result_t;
 
 typedef struct

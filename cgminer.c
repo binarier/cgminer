@@ -7834,6 +7834,26 @@ bool test_nonce_diff(struct work *work, uint32_t nonce, double diff)
 	return (le64toh(*hash64) <= diff64);
 }
 
+bool test_nonce_ntime_diff1(struct work *work, uint32_t nonce, uint32_t ntime)
+{
+	uint32_t *hash_32 = (uint32_t *)(work->hash + 28);
+	uint32_t *work_nonce = (uint32_t *)(work->data + 64 + 12);
+	uint32_t *work_ntime = (uint32_t *)(work->data + 68);
+	*work_nonce = htole32(nonce);
+	*work_ntime = htole32(ntime);
+	if (work->ntime)
+	{
+		unsigned char bin[4];
+		uint32_t  *be32 = (uint32_t *)bin;
+
+		*be32 = htobe32(ntime);
+		__bin2hex(work->ntime, bin, 4);
+	}
+	regen_hash(work);
+	return (*hash_32 == 0);
+}
+
+
 static void update_work_stats(struct thr_info *thr, struct work *work)
 {
 	double test_diff = current_diff;

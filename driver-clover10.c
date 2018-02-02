@@ -242,8 +242,8 @@ static bool send_work(clover_chip_t *chip, struct work *work)
 
 bool read_nonce(clover_chip_t *chip, clover_result_t *result)
 {
-	uint8_t resp[6];
-	if (!command_transfer(chip, CMD_READ_NONCE, NULL, 0, 6, resp))
+	uint8_t resp[10];
+	if (!command_transfer(chip, CMD_READ_NONCE, NULL, 0, 10, resp))
 	{
 		applog(LOG_ERR, "read nonce from chip %s failed", chip->name);
 		return false;
@@ -252,6 +252,7 @@ bool read_nonce(clover_chip_t *chip, clover_result_t *result)
 	result->midstate0 = resp[0];
 	result->midstate1 = resp[1];
 	result->nonce = ntohl(*((uint32_t *)(resp + 2)));
+	result->ntime = ntohl(*((uint32_t *)(resp + 4)));
 
 	return true;
 }
@@ -454,7 +455,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 			{
 				work = chip->works[work_id];
 				dumpwork(work, result.nonce);
-				if (test_nonce(work, result.nonce))
+				if (test_nonce_ntime_diff1(work, result.nonce, result.ntime))
 				{
 					nonce_valid = true;
 					submit_tested_work(thr, work);
