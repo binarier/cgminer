@@ -473,6 +473,15 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 					applog(LOG_DEBUG, "Submitting result from chip %s [%02x-%02x-%08x] of diff %d", chip->name, result.midstate0, result.midstate1, result.nonce, (int)share_diff(work));
 					nonces++;
 				}
+				else
+				{                               
+					applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
+					chip->name, 
+					result.midstate0,
+                                        result.midstate1,
+                                        result.nonce, result.ntime);
+				}                                       
+
 				//可能只是midstate前两字节重复，继续搜
 			}
 			work_id--;
@@ -483,14 +492,15 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		if (!nonce_valid)
 		{
 			chip->core_errors[core]++;
-			applog(LOG_ERR, "%s from chip %s core %d, discarded [%d]. %02x-%02x-%08x",
+			applog(LOG_ERR, "%s from chip %s core %d, discarded [%d]. %02x-%02x-%08x-%08x",
 					(work == NULL ? "work not found" : "invalid nonce"),
 					chip->name,
 					core,
 					chip->core_errors[core],
 					result.midstate0,
 					result.midstate1,
-					result.nonce);
+					result.nonce,
+					result.ntime);
 
 			//stat
 			if (work == NULL)
