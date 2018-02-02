@@ -35,6 +35,7 @@
 #include <string.h>
 
 #include "sha2.h"
+#include "config.h"
 
 #define UNPACK32(x, str)                      \
 {                                             \

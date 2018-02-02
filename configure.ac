@@ -619,9 +619,9 @@ AC_ARG_ENABLE([armv8crypto],
 )
 
 if test "x$armv8_crypto" != xno; then
-	AC_DEFINE([HAVE_ARMV8_CRYPTO], [1], [Defined to 1 if armv8 crypto extension support is wanted])
+	AC_DEFINE([USE_ARMV8_CRYPTO], [1], [Defined to 1 if armv8 crypto extension support is wanted])
 fi
-AM_CONDITIONAL([USE_ARMV8_CRYPTO], [test x$armv8_crypto = xyes])
+AM_CONDITIONAL([HAVE_ARMV8_CRYPTO], [test x$armv8_crypto = xyes])
 
 libsystemd="no"
 
