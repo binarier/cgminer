@@ -252,7 +252,7 @@ bool read_nonce(clover_chip_t *chip, clover_result_t *result)
 	result->midstate0 = resp[0];
 	result->midstate1 = resp[1];
 	result->nonce = ntohl(*((uint32_t *)(resp + 2)));
-	result->ntime = ntohl(*((uint32_t *)(resp + 4)));
+	result->ntime = ntohl(*((uint32_t *)(resp + 6)));
 
 	return true;
 }
