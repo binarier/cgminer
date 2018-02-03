@@ -7343,7 +7343,7 @@ static void gen_stratum_work2(struct pool *pool, struct work *work)
 	}
 	else if (strcmp(current_job_id, pool->swork.job_id))
 	{
-		applog(LOG_WARNING, "new jobid");
+		applog(LOG_WARNING, "new jobid %s", pool->swork.job_id);
 		memset(nonce2s, 0, sizeof(nonce2s));
 		free(current_job_id);
 		current_job_id = strdup(pool->swork.job_id);

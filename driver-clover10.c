@@ -61,6 +61,7 @@ static void dumpwork(struct work *work, uint32_t nonce)
 		applog(LOG_WARNING, "WorkDump - send[%s][%s]", send1, send2);
 		free(send1);
 		free(send2);
+*/
 	// if (opt_hfr_dump_work)
 	{
 		uint8_t data[44];
@@ -73,7 +74,6 @@ static void dumpwork(struct work *work, uint32_t nonce)
 		free(hash);
 		free(send);
 	}
-*/
 }
 
 bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_size, int resp_size, void *result_buf)
@@ -253,7 +253,8 @@ bool read_nonce(clover_chip_t *chip, clover_result_t *result)
 	result->midstate0 = resp[0];
 	result->midstate1 = resp[1];
 	result->nonce = ntohl(*((uint32_t *)(resp + 2)));
-	result->ntime = ntohl(*((uint32_t *)(resp + 6)));
+	//result->ntime = ntohl(*((uint32_t *)(resp + 6)));
+	result->ntime = *((uint32_t *)(resp + 6));
 
 	return true;
 }
@@ -461,7 +462,6 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 			if (chip->works[work_id] && chip->works[work_id]->midstate[0] == result.midstate0 && chip->works[work_id]->midstate[1] == result.midstate1)
 			{
 				work = chip->works[work_id];
-				dumpwork(work, result.nonce);
 				if (test_nonce_ntime_diff1(work, result.nonce, result.ntime))
 				{
 					nonce_valid = true;
@@ -470,11 +470,13 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 					chip->stat_ok_result++;
 
 					chip->core_results[core]++;
-					applog(LOG_DEBUG, "Submitting result from chip %s [%02x-%02x-%08x] of diff %d", chip->name, result.midstate0, result.midstate1, result.nonce, (int)share_diff(work));
+				dumpwork(work, result.nonce);
+					applog(LOG_WARNING, "Submitting result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.midstate0, result.midstate1, result.nonce, result.ntime, (int)share_diff(work), work->job_id);
 					nonces++;
 				}
 				else
 				{                               
+				dumpwork(work, result.nonce);
 					applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
 					chip->name, 
 					result.midstate0,
