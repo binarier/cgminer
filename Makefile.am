@@ -25,9 +25,8 @@ EXTRA_DIST	= example.conf linux-usb-cgminer \
 SUBDIRS		= lib compat ccan
 
 cgminer_CPPFLAGS = $(PTHREAD_FLAGS) -fno-strict-aliasing $(JANSSON_CPPFLAGS) $(USBUTILS_CPPFLAGS) $(LIBCURL_CPPFLAGS)
-benchmark_CPPFLAGS = $(JANSSON_CPPFLAGS)
 
-bin_PROGRAMS	= cgminer benchmark
+bin_PROGRAMS	= cgminer
 
 cgminer_LDFLAGS	= $(PTHREAD_FLAGS)
 cgminer_LDADD	= $(DLOPEN_FLAGS) @LIBCURL_LIBS@ @JANSSON_LIBS@ @PTHREAD_LIBS@ \
@@ -53,6 +52,7 @@ cgminer_SOURCES	+= logging.c
 cgminer_SOURCES	+= klist.h klist.c
 
 cgminer_SOURCES	+= noncedup.c
+
 
 if NEED_FPGAUTILS
 cgminer_SOURCES += fpgautils.c fpgautils.h
@@ -129,7 +129,19 @@ endif
 if HAS_CLOVER10
 cgminer_SOURCES += driver-clover10.c driver-clover10.h
 cgminer_SOURCES += clover-crc.c clover-crc.h
+cgminer_SOURCES += libclover.c libclover.h
 cgminer_SOURCES += spi-context.c spi-context.h
+
+bin_PROGRAMS += benchmark
+benchmark_CPPFLAGS = $(JANSSON_CPPFLAGS)
+benchmark_SOURCES := benchmark.c 
+benchmark_SOURCES += sha2.c sha2.h 
+benchmark_SOURCES += libclover.c libclover.h
+
+if HAVE_ARMV8_CRYPTO
+benchmark_SOURCES += sha256-armv8-aarch64.S
+endif
+
 endif
 
 if HAS_COINTERRA
@@ -197,8 +209,4 @@ if HAS_BLOCKERUPTER
 cgminer_SOURCES += driver-blockerupter.c driver-blockerupter.h
 endif
 
-benchmark_SOURCES := benchmark.c
-benchmark_SOURCES += sha2.c sha2.h 
-if HAVE_ARMV8_CRYPTO
-benchmark_SOURCES += sha256-armv8-aarch64.S
-endif
+

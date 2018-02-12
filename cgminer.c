@@ -95,6 +95,7 @@ char *curly = ":D";
 #endif
 
 #ifdef USE_CLOVER10
+#include "libclover.h"
 #include "driver-clover10.h"
 #endif
 
@@ -7288,177 +7289,7 @@ bool submit_nonce2_nonce(struct thr_info *thr, struct pool *pool, struct pool *r
 /* Generates stratum based work based on the most recent notify information
  * from the pool. This will keep generating work while a pool is down so we use
  * other means to detect when the pool has died in stratum_thread */
-#define N 100000000
-
-typedef struct
-{
-	uint64_t nonce2;
-	uint32_t root;		//last 32 bit of merkle root
-	uint32_t valid;
-}nonce2_t;
-
-static nonce2_t nonce2s[N] = {0};
-static char *current_job_id;
-
-static void gen_merkle_root_by_nonce2(struct pool *pool, uint64_t nonce2, unsigned char *merkle_root)
-{
-	uint64_t nonce2le;
-	unsigned char merkle_sha[64];
-	uint32_t *data32, *swap32;
-	int i;
-
-	/* Update coinbase. Always use an LE encoded nonce2 to fill in values
-	 * from left to right and prevent overflow errors with small n2sizes */
-	nonce2le = htole64(nonce2);
-	cg_memcpy(pool->coinbase + pool->nonce2_offset, &nonce2le, pool->n2size);
-
-	/* Generate merkle root */
-	gen_hash(pool->coinbase, merkle_root, pool->coinbase_len);
-	cg_memcpy(merkle_sha, merkle_root, 32);
-	for (i = 0; i < pool->merkles; i++) {
-		cg_memcpy(merkle_sha + 32, pool->swork.merkle_bin[i], 32);
-		gen_hash(merkle_sha, merkle_root, 64);
-		cg_memcpy(merkle_sha, merkle_root, 32);
-	}
-	data32 = (uint32_t *)merkle_sha;
-	swap32 = (uint32_t *)merkle_root;
-	flip32(swap32, data32);
-}
-static void gen_stratum_work2(struct pool *pool, struct work *work)
-{
-	unsigned char merkle_root[32];
-	uint32_t *data32;
-	int i,k;
-	struct work *worka = work;
-	struct work *workb = make_work();
-	struct timeval tv_start, tv_end;
-	bool first=false;
-	worka->couple_work = workb;
-
-	cg_wlock(&pool->data_lock);
-	if (!current_job_id)
-	{
-		current_job_id = strdup(pool->swork.job_id);
-		first = true;
-	}
-	else if (strcmp(current_job_id, pool->swork.job_id))
-	{
-		applog(LOG_WARNING, "new jobid %s", pool->swork.job_id);
-		memset(nonce2s, 0, sizeof(nonce2s));
-		free(current_job_id);
-		current_job_id = strdup(pool->swork.job_id);
-		first = true;
-	}
-	cgtime(&tv_start);
-	for (k=0;k<8;k++)
-	while (42)
-	{
-		uint64_t nonce2 = pool->nonce2++;
-		//cg_dwlock(&pool->data_lock);
-		gen_merkle_root_by_nonce2(pool, nonce2, merkle_root);
-		data32 = (uint32_t *)merkle_root;
-
-		//start
-		uint32_t root = data32[7];
-		uint32_t addr = root % N;
-		if (nonce2s[addr].valid && nonce2s[addr].root == root)
-		{
-			//got
-			worka->nonce2 = nonce2;
-			workb->nonce2 = nonce2s[addr].nonce2;
-			worka->nonce2_len = workb->nonce2_len = pool->n2size;
-			nonce2s[addr].valid = 0;
-
-if (first)
-{
-	struct timeval e;
-	cgtime(&e);
-	int usec = (e.tv_sec - tv_start.tv_sec) * 1000000 + (e.tv_usec - tv_start.tv_usec);
-	applog(LOG_WARNING, "first work pair used %d useconds", usec);
-	first = false;
-	
-}
-			break;
-		}
-		else
-		{
-			nonce2s[addr].root = root;
-			nonce2s[addr].nonce2 = nonce2;
-			nonce2s[addr].valid = 1;
-		}
-		//end
-		temp_boost_merkle++;
-	}
-	cg_dwlock(&pool->data_lock);
-	cgtime(&tv_end);
-	temp_boost_usec += (tv_end.tv_sec - tv_start.tv_sec) * 1000000l + (tv_end.tv_usec - tv_start.tv_usec);
-	temp_boost_count += 2;
-
-	/* Copy the data template from header_bin */
-	gen_merkle_root_by_nonce2(pool, worka->nonce2, merkle_root);
-	cg_memcpy(worka->data, pool->header_bin, 112);
-	cg_memcpy(worka->data + 36, merkle_root, 32);
-
-	gen_merkle_root_by_nonce2(pool, workb->nonce2, merkle_root);
-	cg_memcpy(workb->data, pool->header_bin, 112);
-	cg_memcpy(workb->data + 36, merkle_root, 32);
-
-	/* Store the stratum work diff to check it still matches the pool's
-	 * stratum diff when submitting shares */
-	worka->sdiff = workb->sdiff = pool->sdiff;
-
-	/* Copy parameters required for share submission */
-	worka->job_id = strdup(pool->swork.job_id);
-	workb->job_id = strdup(pool->swork.job_id);
-	worka->nonce1 = strdup(pool->nonce1);
-	workb->nonce1 = strdup(pool->nonce1);
-	worka->ntime = strdup(pool->ntime);
-	workb->ntime = strdup(pool->ntime);
-	cg_runlock(&pool->data_lock);
-
-//	if (opt_debug) {
-//		char *header, *merkle_hash;
-//
-//		header = bin2hex(work->data, 112);
-//		merkle_hash = bin2hex((const unsigned char *)merkle_root, 32);
-//		applog(LOG_DEBUG, "Generated stratum merkle %s", merkle_hash);
-//		applog(LOG_DEBUG, "Generated stratum header %s", header);
-//		applog(LOG_DEBUG, "Work job_id %s nonce2 %"PRIu64" ntime %s", work->job_id,
-//		       work->nonce2, work->ntime);
-//		free(header);
-//		free(merkle_hash);
-//	}
-
-	calc_midstate(worka);
-	calc_midstate(workb);	//to be copy
-	set_target(worka->target, worka->sdiff);
-	set_target(workb->target, workb->sdiff);
-
-	local_work+=2;
-	worka->pool = pool;
-	worka->stratum = true;
-	worka->nonce = 0;
-	worka->longpoll = false;
-	worka->getwork_mode = GETWORK_MODE_STRATUM;
-	worka->work_block = work_block;
-
-	workb->pool = pool;
-	workb->stratum = true;
-	workb->nonce = 0;
-	workb->longpoll = false;
-	workb->getwork_mode = GETWORK_MODE_STRATUM;
-	workb->work_block = work_block;
-
-	/* Nominally allow a driver to ntime roll 60 seconds */
-	worka->drv_rolllimit = 60;
-	workb->drv_rolllimit = 60;
-	calc_diff(worka, worka->sdiff);
-	calc_diff(worka, worka->sdiff);
-
-	cgtime(&worka->tv_staged);
-	cgtime(&workb->tv_staged);
-}
-
+#ifndef USE_CLOVER10
 static void gen_stratum_work(struct pool *pool, struct work *work)
 {
 	unsigned char merkle_root[32], merkle_sha[64];
@@ -7533,6 +7364,85 @@ static void gen_stratum_work(struct pool *pool, struct work *work)
 
 	cgtime(&work->tv_staged);
 }
+#else
+static void gen_stratum_work(struct pool *pool, struct work *work)
+{
+	unsigned char merkle_sha[64];
+	unsigned char merkle_root_a[32];
+	unsigned char merkle_root_b[32];
+	uint32_t *data32, *swap32;
+	uint64_t nonce2le;
+	int i;
+
+	cg_wlock(&pool->data_lock);
+
+	if (!g_clover_ctx->current_job_id || strcmp(g_clover_ctx->current_job_id, pool->swork.job_id))
+	{
+		applog(LOG_WARNING, "new jobid %s, merkle %d", pool->swork.job_id, pool->merkles);
+		clover_update_nonce2_ctx(g_clover_ctx, pool->coinbase, pool->coinbase_len, pool->nonce2_offset, pool->n2size, pool->merkles, pool->swork.merkle_bin);
+		if (g_clover_ctx->current_job_id)
+			free(g_clover_ctx->current_job_id);
+		g_clover_ctx->current_job_id = strdup(pool->swork.job_id);
+		cgtime(&g_clover_ctx->job_time);
+	}
+
+	uint64_t n2a, n2b;
+	int count = clover_gen_nonce2s(g_clover_ctx, &n2a, &n2b);
+
+	clover_gen_merkle_root_by_nonce2(g_clover_ctx, n2a, merkle_root_a);
+	clover_gen_merkle_root_by_nonce2(g_clover_ctx, n2b, merkle_root_b);
+
+	work->nonce2 = n2a;
+	work->nonce22 = n2b;
+
+	work->nonce2_len = pool->n2size;
+
+	//assert
+
+	if (memcmp(merkle_root_a + 28, merkle_root_b + 28, 4))
+		applog(LOG_ERR, "merkle root mismatch!");
+
+	/* Downgrade to a read lock to read off the pool variables */
+	cg_dwlock(&pool->data_lock);
+
+	/* Copy the data template from header_bin */
+	cg_memcpy(work->data, pool->header_bin, 112);
+
+	/* Store the stratum work diff to check it still matches the pool's
+	 * stratum diff when submitting shares */
+	work->sdiff = pool->sdiff;
+
+	/* Copy parameters required for share submission */
+	work->job_id = strdup(pool->swork.job_id);
+	work->nonce1 = strdup(pool->nonce1);
+	work->ntime = strdup(pool->ntime);
+	cg_runlock(&pool->data_lock);
+
+	//midstate
+	cg_memcpy(work->data + 36, merkle_root_b, 32);
+	calc_midstate(work);
+	cg_memcpy(work->midstate2, work->midstate, 32);
+	cg_memcpy(work->merkle_root2, merkle_root_b, 32);
+
+	cg_memcpy(work->data + 36, merkle_root_a, 32);
+	calc_midstate(work);
+
+	set_target(work->target, work->sdiff);
+
+	local_work++;
+	work->pool = pool;
+	work->stratum = true;
+	work->nonce = 0;
+	work->longpoll = false;
+	work->getwork_mode = GETWORK_MODE_STRATUM;
+	work->work_block = work_block;
+	/* Nominally allow a driver to ntime roll 60 seconds */
+	work->drv_rolllimit = 60;
+	calc_diff(work, work->sdiff);
+
+	cgtime(&work->tv_staged);
+}
+#endif
 
 #ifdef HAVE_LIBCURL
 static void gen_solo_work(struct pool *pool, struct work *work);
@@ -10440,14 +10350,9 @@ begin_bench:
 		};
 		if (pool->has_stratum) {
 			if (opt_gen_stratum_work) {
-//				gen_stratum_work(pool, work);
-//				applog(LOG_DEBUG, "Generated stratum work");
-//				stage_work(work);
-
-				//struct work *workb = make_work();
-				gen_stratum_work2(pool, work);
+				gen_stratum_work(pool, work);
+				applog(LOG_DEBUG, "Generated stratum work");
 				stage_work(work);
-				//stage_work(workb);
 			}
 			continue;
 		}

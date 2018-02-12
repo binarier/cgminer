@@ -1425,7 +1425,11 @@ struct work {
 	struct timeval	tv_work_found;
 	char		getwork_mode;
 
-	struct work *couple_work;
+#ifdef USE_CLOVER10
+	unsigned char	midstate2[32];
+	uint64_t nonce22;
+	unsigned char merkle_root2[32];
+#endif
 };
 
 #ifdef USE_MODMINER

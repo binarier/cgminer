@@ -12,10 +12,11 @@
 
 #define CLOVER10_SPI_DUMMY_MAX 4
 
+#define CLOVER10_CHIP_RX_FIFO_LENGTH 16
 #define CLOVER10_WORK_FIFO_LENGTH 128
 #define CLOVER10_SPI_RETRY_COUNT 3
 #define CLOVER10_CORES_PER_CHIP 128
-#define CLOVER10_PENDING_WORKS 20
+#define CLOVER10_PENDING_WORKS 100
 
 #define CLOVER10_MAX_CHIPS_PER_CHAIN 100
 
@@ -52,7 +53,7 @@ typedef struct
 	bool enabled;
 	uint8_t rxfifo;
 	uint8_t txfifo;
-	int last_work_id;
+	int next_work_index;
 
 	struct work *works[CLOVER10_PENDING_WORKS];
 
@@ -72,6 +73,8 @@ int stat_ok_result;
 
 
 } clover_chip_t;
+
+extern clover_nonce2_ctx_t *g_clover_ctx;
 
 extern int opt_clover_spi_speed;
 extern int opt_clover_chain_speed;

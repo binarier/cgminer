@@ -19,8 +19,10 @@
 #include "util.h"
 
 #include "clover-crc.h"
+#include "libclover.h"
 #include "driver-clover10.h"
 
+clover_nonce2_ctx_t *g_clover_ctx;
 
 pthread_mutex_t spi0mutex = PTHREAD_MUTEX_INITIALIZER;
 int opt_clover_spi_speed = CLOVER10_SPI_MIN_SPEED;
@@ -52,16 +54,6 @@ static void dumpbin(int level, char *prefix, uint8_t *buff, int len)
 
 static void dumpwork(struct work *work, uint32_t nonce)
 {
-/*
-		uint8_t data[44];
-		memcpy(data, work->midstate, 32);
-		memcpy(data + 32, work->data + 64, 12);
-		char *send1 = bin2hex(work->midstate, 32);
-		char *send2 = bin2hex(work->data + 64, 12);
-		applog(LOG_WARNING, "WorkDump - send[%s][%s]", send1, send2);
-		free(send1);
-		free(send2);
-*/
 	// if (opt_hfr_dump_work)
 	{
 		uint8_t data[44];
@@ -75,6 +67,20 @@ static void dumpwork(struct work *work, uint32_t nonce)
 		free(send);
 	}
 }
+static void dumpwork2(struct work *work)
+{
+        // if (opt_hfr_dump_work)
+        {
+                char *m1 = bin2hex(work->midstate, 32);
+                char *m2 = bin2hex(work->midstate2, 32);
+                char *data = bin2hex(work->data + 64, 12);
+                applog(LOG_WARNING, "SendDump - [%s][%s][%s]", m1, m2, data);
+                free(m1);
+                free(m2);
+                free(data);
+        }
+}
+
 
 bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_size, int resp_size, void *result_buf)
 {
@@ -220,11 +226,12 @@ static bool set_speed(clover_chip_t *chip, int speed)
 
 static bool send_work(clover_chip_t *chip, struct work *work)
 {
-	uint8_t data[44];
+	uint8_t data[76];
 	memcpy(data, work->midstate, 32);
-	memcpy(data + 32, work->data + 64, 12);
+	memcpy(data + 32, work->midstate2, 32);
+	memcpy(data + 64, work->data + 64, 12);
 	//dumpbin(LOG_DEBUG, "sending work:", data, sizeof(data));
-	dumpwork(work, 0);
+	dumpwork2(work);
 
 	uint8_t cmd = CMD_WRITE_WORK;
 	if (chip->flush)
@@ -267,6 +274,12 @@ static void clover10_detect(bool hotplug)
 		return;
 
 	crcInit();
+	g_clover_ctx = clover_create_nonce2_context((1<<20) * 500 / 4);
+	if (!g_clover_ctx)
+	{
+		applog(LOG_ERR, "clover init failed:%s", strerror(errno));
+		return;
+	}
 
 	for (i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
 	{
@@ -291,6 +304,7 @@ static void clover10_detect(bool hotplug)
 			chip->device_diff = 1;
 			chip->device_freq = 100;
 			chip->chain = chain;
+			chip->flush = true;
 			sprintf(chip->name, "C10-%d.%d", i, chip->id);
 
 			set_speed(chip, CLOVER10_SPI_MIN_SPEED);
@@ -359,30 +373,6 @@ bool init_chip(clover_chip_t *chip)
 	return true;
 }
 
-static void hfr_reinit_device(struct cgpu_info *cgpu)
-{
-	// struct hfr_chip *chip = cgpu->device_data;
-  //
-	// if (chip->opt_mock)
-	// 	return;
-  //
-	// stop_device(chip);
-  //
-	// chip->enabled = init_device(chip);
-  //
-	// //try increase the voltage
-	// while (opt_alps_tweak_enable && !chip->enabled && chip->opt_voltage < opt_alps_tweak_end_voltage)
-	// {
-	// 	applog(LOG_WARNING, "chip %s init failed, increase voltage by %dmV", chip->name, opt_alps_tweak_voltage_step);
-	// 	chip->opt_voltage += opt_alps_tweak_voltage_step;
-	// 	chip->api_unstable_restart = true;
-	// 	chip->enabled = init_device(chip);
-	// }
-  //
-	// if (!chip->enabled)
-	// 	cgpu->deven = DEV_DISABLED;
-}
-
 static bool clover10_thread_init(struct thr_info *thr)
 {
 	struct cgpu_info *cgpu = thr->cgpu;
@@ -406,6 +396,23 @@ static bool update_status(clover_chip_t *chip)
 	if (chip->rxfifo < 4)
 		applog(LOG_WARNING, "chip %s low rxfifo : %d", chip->name, chip->rxfifo);
 	return true;
+}
+
+static struct work *find_work(clover_chip_t *chip, uint8_t m0, uint8_t m1)
+{
+	int i;
+	for (i=0;i<CLOVER10_PENDING_WORKS;i++)
+	{
+		struct work *work = chip->works[i];
+		if (!work)
+			continue;
+		if ((m0 == work->midstate[0] && m1 == work->midstate[1])||
+			(m0 == work->midstate2[0] && m1 == work->midstate2[1]))
+		{
+			return work;
+		}
+	}
+	return NULL;
 }
 
 static int64_t clover10_scanwork(struct thr_info *thr)
@@ -448,113 +455,90 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 			continue;
 		}
 
-		cgpu->last_nonce = result.nonce;
-
-		uint32_t core = result.nonce >> (32 - 7);
+		//uint32_t core = result.nonce >> (32 - 7);
 
 		int j;
-		//从last_work_id向前搜索
-		int work_id = chip->last_work_id;
-		bool nonce_valid = false;
 		struct work *work = NULL;
-		for (j=0; j< CLOVER10_PENDING_WORKS; j++)
+
+		work = find_work(chip, result.midstate0, result.midstate1);
+		if (!work)
 		{
-			if (chip->works[work_id] && chip->works[work_id]->midstate[0] == result.midstate0 && chip->works[work_id]->midstate[1] == result.midstate1)
-			{
-				work = chip->works[work_id];
-				if (test_nonce_ntime_diff1(work, result.nonce, result.ntime))
-				{
-					nonce_valid = true;
-					submit_tested_work(thr, work);
-					cgtime(&chip->last_nonce_time);	//only if the result is correct
-					chip->stat_ok_result++;
-
-					chip->core_results[core]++;
-				dumpwork(work, result.nonce);
-					applog(LOG_WARNING, "Submitting result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.midstate0, result.midstate1, result.nonce, result.ntime, (int)share_diff(work), work->job_id);
-					nonces++;
-				}
-				else
-				{                               
-				dumpwork(work, result.nonce);
-					applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
-					chip->name, 
-					result.midstate0,
-                                        result.midstate1,
-                                        result.nonce, result.ntime);
-				}                                       
-
-				//可能只是midstate前两字节重复，继续搜
-			}
-			work_id--;
-			if (work_id < 0)
-				work_id += CLOVER10_PENDING_WORKS;
-		}
-
-		if (!nonce_valid)
-		{
-			chip->core_errors[core]++;
-			applog(LOG_ERR, "%s from chip %s core %d, discarded [%d]. %02x-%02x-%08x-%08x",
-					(work == NULL ? "work not found" : "invalid nonce"),
-					chip->name,
-					core,
-					chip->core_errors[core],
-					result.midstate0,
-					result.midstate1,
-					result.nonce,
-					result.ntime);
-
-			//stat
-			if (work == NULL)
-				chip->stat_err_not_found++;
-			else
-				chip->stat_err_invalid++;
-		}
-	}
-
-	return ((int64_t)nonces << 32) * chip->device_diff;
-}
-
-static void reg_and_send(clover_chip_t* chip, struct cgpu_info* cgpu, struct work* work) {
-	if (chip->works[chip->last_work_id]) {
-		if (chip->works[chip->last_work_id]->couple_work)
-		{
-			work_completed(cgpu, chip->works[chip->last_work_id]);
+			applog(LOG_ERR, "nonce not found from chip %s , %02x-%02x-%08x-%08x",
+			chip->name,
+			result.midstate0,
+			result.midstate1,
+			result.nonce,
+			result.ntime);
 		}
 		else
 		{
-			free(chip->works[chip->last_work_id]);
+			uint32_t *work_ntime = (uint32_t *)(work->data + 68);
+
+			struct work *s = copy_work_noffset(work, result.ntime - be32toh(*work_ntime));
+			//decide which nonce2
+			if (result.midstate0 == work->midstate2[0] && result.midstate1 == work->midstate2[1])
+			{
+				//second work
+				s->nonce2 = work->nonce22;
+				cg_memcpy(s->data + 36, work->merkle_root2, 32);
+			}
+			cgtime(&chip->last_nonce_time);	//only if the result is correct
+
+			if (!submit_nonce(thr, s, result.nonce))
+			{
+				dumpwork(work, result.nonce);
+				applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
+				chip->name,
+				result.midstate0,
+									result.midstate1,
+									result.nonce, result.ntime);
+
+			}
+			else
+			{
+				applog(LOG_WARNING, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.midstate0, result.midstate1, result.nonce, result.ntime, (int)share_diff(s), work->job_id);
+				nonces++;
+			}
+			free_work(s);
 		}
-		chip->works[chip->last_work_id] = NULL;
 	}
-	if (!send_work(chip, work)) {
-		applog(LOG_ERR, "write work to chip %s failed", chip->name);
-	} else {
-		chip->works[chip->last_work_id] = work;
-		chip->last_work_id = (chip->last_work_id + 1) % CLOVER10_PENDING_WORKS;
-	}
-	//always decrease avail to prevent stuck with one sick chip
-	chip->rxfifo++;
+	return ((int64_t)nonces << 32) * chip->device_diff;
 }
 
 static bool clover10_queue_full(struct cgpu_info *cgpu)
 {
-	char data[44];
 	clover_chip_t *chip = cgpu->device_data;
 	if (!chip->enabled)
 		return true;
 
-	if (chip->rxfifo <= 14)
+	if (chip->rxfifo < 16)
 	{
 		struct work *work = get_queued(cgpu);
 
 		if (!work)
 			return false;
+		if (find_work(chip, work->midstate[0], work->midstate[1])||
+			find_work(chip, work->midstate2[0], work->midstate2[1]))
+		{
+			applog(LOG_WARNING, "Duplicated work m0 && m1, discarding.");
+			work_completed(cgpu, work);
+			return false;
+		}
 
-		reg_and_send(chip, cgpu, work);
-		reg_and_send(chip, cgpu, work->couple_work);
-		return false;
+		if (chip->works[chip->next_work_index])
+		{
+			work_completed(cgpu, chip->works[chip->next_work_index]);
+		}
+		chip->works[chip->next_work_index] = work;
+		chip->next_work_index = (chip->next_work_index + 1) % CLOVER10_PENDING_WORKS;
+
+		if (!send_work(chip, work))
+		{
+			applog(LOG_ERR, "write work to chip %s failed", chip->name);
+		}
+		chip->rxfifo++;
 	}
+	//always return true to prevent getting stuck of the flow
 	return true;
 }
 
@@ -592,7 +576,6 @@ struct device_drv clover10_drv = {
 	.flush_work = clover10_flush_work,
 	// .thread_shutdown = hfr_shutdown,
 	.thread_init = clover10_thread_init,
-	.reinit_device = hfr_reinit_device,
 	// .identify_device = hfr_identify,
 	.get_statline_before = clover10_get_statline_before,
 	.min_diff = 1,
