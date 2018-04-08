@@ -181,7 +181,7 @@ bool opt_loginput;
 bool opt_compact;
 const int opt_cutofftemp = 95;
 int opt_log_interval = 5;
-static const int max_queue = 1;
+static const int max_queue = 10;
 const int max_scantime = 60;
 const int max_expiry = 600;
 uint64_t global_hashrate;
@@ -4475,7 +4475,7 @@ static void push_curl_entry(struct curl_ent *ce, struct pool *pool)
 	mutex_unlock(&pool->pool_lock);
 }
 
-static bool stale_work(struct work *work, bool share);
+bool stale_work(struct work *work, bool share);
 
 static inline bool should_roll(struct work *work)
 {
@@ -4682,7 +4682,7 @@ void pool_died(struct pool *pool)
 	}
 }
 
-static bool stale_work(struct work *work, bool share)
+bool stale_work(struct work *work, bool share)
 {
 	struct timeval now;
 	time_t work_expiry;
@@ -4790,7 +4790,8 @@ static void regen_hash(struct work *work)
 		int i;
 		for (i=0;i<8;i++)
 			n ^= t[i];
-		t[7] = n ^ data32[19];
+		t[7] = n ^ data32[19] ^ data32[17];
+		t[6] = data32[17];	//ntime
 		return;
 	}
 #endif
@@ -7289,7 +7290,7 @@ bool submit_nonce2_nonce(struct thr_info *thr, struct pool *pool, struct pool *r
 /* Generates stratum based work based on the most recent notify information
  * from the pool. This will keep generating work while a pool is down so we use
  * other means to detect when the pool has died in stratum_thread */
-#ifndef USE_CLOVER10
+#ifndef USE_CLOVER10a
 static void gen_stratum_work(struct pool *pool, struct work *work)
 {
 	unsigned char merkle_root[32], merkle_sha[64];
@@ -7374,16 +7375,43 @@ static void gen_stratum_work(struct pool *pool, struct work *work)
 	uint64_t nonce2le;
 	int i;
 
-	cg_wlock(&pool->data_lock);
 
-	if (!g_clover_ctx->current_job_id || strcmp(g_clover_ctx->current_job_id, pool->swork.job_id))
+//	bool update_context = false;
+//	if (!g_clover_ctx->current_job_id)
+//	{
+//		update_context = true;
+//	}
+//	else if (strcmp(g_clover_ctx->current_job_id, pool->swork.job_id))
+//	{
+//		struct timeval now;
+//		cgtime(&now);
+//		if (now.tv_sec - g_clover_ctx->job_time.tv_sec < 60)
+//		{
+//			applog(LOG_WARNING, "too frequent of new job, ignore");
+//		}
+//		else
+//		{
+//			update_context = true;
+//		}
+//	}
+//	struct timeval now;
+//	cgtime(&now);
+//	if (!g_clover_ctx->job_id ||  // first run
+//		memcmp(g_clover_ctx->prev_block, pool->prev_block, 32) || // new block
+//		(strcmp(g_clover_ctx->job_id, pool->swork.job_id) && (now.tv_sec - g_clover_ctx->job_time.tv_sec < 60)))   //job id changed and change interval greater than 60 seconds
+	if (!g_clover_ctx->job_id ||  // first run
+		(strcmp(g_clover_ctx->job_id, pool->swork.job_id)))
 	{
+		if (memcmp(g_clover_ctx->prev_block, pool->prev_block, 32))
+			applog(LOG_WARNING, "new block");
+		cg_rlock(&pool->data_lock);
+
 		applog(LOG_WARNING, "new jobid %s, merkle %d", pool->swork.job_id, pool->merkles);
-		clover_update_nonce2_ctx(g_clover_ctx, pool->coinbase, pool->coinbase_len, pool->nonce2_offset, pool->n2size, pool->merkles, pool->swork.merkle_bin);
-		if (g_clover_ctx->current_job_id)
-			free(g_clover_ctx->current_job_id);
-		g_clover_ctx->current_job_id = strdup(pool->swork.job_id);
-		cgtime(&g_clover_ctx->job_time);
+//		clover_update_nonce2_ctx(g_clover_ctx, pool->coinbase, pool->coinbase_len, pool->nonce2_offset, pool->n2size, pool->merkles, pool->swork.merkle_bin);
+		clover_update_nonce2_ctx(g_clover_ctx, pool->coinbase, pool->coinbase_len, pool->nonce2_offset, pool->n2size, pool->merkles, pool->swork.merkle_bin,
+				pool->header_bin, pool->sdiff, pool->nonce1, pool->ntime, pool->swork.job_id, pool->prev_block, pool);
+//		g_clover_ctx->context_flush = false;
+		cg_runlock(&pool->data_lock);
 	}
 
 	uint64_t n2a, n2b;
@@ -7395,28 +7423,24 @@ static void gen_stratum_work(struct pool *pool, struct work *work)
 	work->nonce2 = n2a;
 	work->nonce22 = n2b;
 
-	work->nonce2_len = pool->n2size;
+	work->nonce2_len = g_clover_ctx->n2size;
 
 	//assert
 
 	if (memcmp(merkle_root_a + 28, merkle_root_b + 28, 4))
 		applog(LOG_ERR, "merkle root mismatch!");
 
-	/* Downgrade to a read lock to read off the pool variables */
-	cg_dwlock(&pool->data_lock);
-
 	/* Copy the data template from header_bin */
-	cg_memcpy(work->data, pool->header_bin, 112);
+	cg_memcpy(work->data, g_clover_ctx->header_bin, 112);
 
 	/* Store the stratum work diff to check it still matches the pool's
 	 * stratum diff when submitting shares */
-	work->sdiff = pool->sdiff;
+	work->sdiff = g_clover_ctx->sdiff;
 
 	/* Copy parameters required for share submission */
-	work->job_id = strdup(pool->swork.job_id);
-	work->nonce1 = strdup(pool->nonce1);
-	work->ntime = strdup(pool->ntime);
-	cg_runlock(&pool->data_lock);
+	work->job_id = strdup(g_clover_ctx->job_id);
+	work->nonce1 = strdup(g_clover_ctx->nonce1);
+	work->ntime = strdup(g_clover_ctx->ntime);
 
 	//midstate
 	cg_memcpy(work->data + 36, merkle_root_b, 32);
@@ -7430,7 +7454,7 @@ static void gen_stratum_work(struct pool *pool, struct work *work)
 	set_target(work->target, work->sdiff);
 
 	local_work++;
-	work->pool = pool;
+	work->pool = g_clover_ctx->pool;
 	work->stratum = true;
 	work->nonce = 0;
 	work->longpoll = false;
@@ -7641,6 +7665,24 @@ struct work *get_work(struct thr_info *thr, const int thr_id)
 	work->mined = true;
 	work->device_diff = MIN(cgpu->drv->max_diff, work->work_difficulty);
 	work->device_diff = MAX(cgpu->drv->min_diff, work->device_diff);
+	return work;
+}
+
+struct work *get_work2()
+{
+	struct work *work = NULL;
+	time_t diff_t;
+
+	applog(LOG_DEBUG, "Popping work from get queue to get work");
+	while (!work) {
+		work = hash_pop(true);
+		if (stale_work(work, false)) {
+			discard_work(work);
+			wake_gws();
+		}
+	}
+
+	work->mined = true;
 	return work;
 }
 

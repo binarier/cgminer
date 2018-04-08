@@ -1,5 +1,7 @@
 #include <stdio.h>
 #include <stdint.h>
+#include <semaphore.h>
+
 #include "config.h"
 
 #include "miner.h"
@@ -158,7 +160,7 @@ static void dual_conflict()
 		return;
 	}
 
-	clover_update_nonce2_ctx(ctx, coinbase, coinbase_len, nonce2_offset, n2size, merkles, merkle_bin);
+	clover_update_nonce2_ctx(ctx, coinbase, coinbase_len, nonce2_offset, n2size, merkles, merkle_bin, NULL, 0, NULL, NULL, NULL, NULL, NULL);
 
 	//pre-heat
 	for (i=0;i<items;i++)
@@ -214,7 +216,7 @@ static void first_conflict(int mem_m)
 	for (k=0;k<50;k++)
 	{
 		coinbase[0]++;
-		clover_update_nonce2_ctx(ctx, coinbase, coinbase_len, nonce2_offset, n2size, merkles, merkle_bin);
+		clover_update_nonce2_ctx(ctx, coinbase, coinbase_len, nonce2_offset, n2size, merkles, merkle_bin, NULL, 0, NULL, NULL, NULL, NULL, NULL);
 
 		gettimeofday(&start, NULL);
 		int count;
@@ -256,7 +258,7 @@ static void exhaust_nonce2(int mem_m, uint32_t max)
 	}
 
 
-	clover_update_nonce2_ctx(ctx, coinbase, coinbase_len, nonce2_offset, n2size, merkles, merkle_bin);
+	clover_update_nonce2_ctx(ctx, coinbase, coinbase_len, nonce2_offset, n2size, merkles, merkle_bin, NULL, 0, NULL, NULL, NULL, NULL, NULL);
 
 	for (k=0;k<max;k++)
 	{
@@ -282,6 +284,152 @@ static void exhaust_nonce2(int mem_m, uint32_t max)
 	}
 }
 
+pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t ready = PTHREAD_COND_INITIALIZER;
+sem_t work_queue;
+clover_nonce2_ctx_t *rs_ctx;
+pthread_t rs_thread0, rs_thread1, rs_thread2, rs_thread3;
+
+int c_gen_nonce2s(clover_nonce2_ctx_t *ctx, uint64_t *n2a, uint64_t *n2b)
+{
+	uint8_t merkle_root[32];
+	int count = 0;
+	while (42)
+	{
+		pthread_mutex_lock(&mutex);
+		uint64_t nonce2 = ctx->current_nonce2++;
+		pthread_mutex_unlock(&mutex);
+
+		count++;
+
+		clover_gen_merkle_root_by_nonce2(ctx, nonce2, merkle_root);
+
+		uint32_t *data32 = (uint32_t *)merkle_root;
+		uint32_t root = data32[7];
+		uint32_t addr = root % ctx->items;
+		clover_nonce2_t *non = &ctx->table[addr];
+
+		if (non->valid)
+		{
+			uint32_t r = (uint32_t)non->root * ctx->items + addr;
+			if (r == root)
+			{
+				//bingo;
+				*n2a = non->nonce2;
+				*n2b = nonce2;
+				non->valid = 0;
+				return count;
+			}
+			//or discard
+		}
+		else
+		{
+			non->root = root / ctx->items;
+			non->nonce2 = nonce2 & 0xffffff;
+			non->valid = 1;
+		}
+	}
+	//no other way out
+	return 0;
+}
+
+void *runsim_worker(void *v)
+{
+	uint32_t merkle_root1[8], merkle_root2[8];
+	int64_t n2a, n2b;
+	while(42)
+	{
+		int count = c_gen_nonce2s(rs_ctx, &n2a, &n2b);
+		clover_gen_merkle_root_by_nonce2(rs_ctx, n2a, (unsigned char *)merkle_root1);
+		clover_gen_merkle_root_by_nonce2(rs_ctx, n2b, (unsigned char *)merkle_root2);
+		if (merkle_root1[7] != merkle_root2[7])
+		{
+			fprintf(stderr, "merkle root mismatch!\n");
+			return NULL;
+		}
+		sem_post(&work_queue);
+	}
+}
+void runsim()
+{
+	struct timeval start, end, now;
+	int k, i;
+	int chips = 200;
+	uint32_t *data32;
+	const uint32_t freq_m = 750;
+	const uint32_t scan_range = 1 << 26;
+	const uint32_t ntime = 60;
+	double worktime = (double)scan_range * ntime / freq_m / 1000000;
+	const double first_feed = 1;
+
+	sem_init(&work_queue, 0, 0);
+
+	int items = (1<<20) * 500 / sizeof(clover_nonce2_t);
+
+	rs_ctx = clover_create_nonce2_context(items);
+	if (!rs_ctx)
+	{
+		fprintf(stderr, "create context failed:%s\n", strerror(errno));
+		return;
+	}
+
+	clover_update_nonce2_ctx(rs_ctx, coinbase, coinbase_len, nonce2_offset, n2size, merkles, merkle_bin, NULL, 0, NULL, NULL, NULL, NULL, NULL);
+
+	//pre-heat
+	for (i=0;i<items;i++)
+		rs_ctx->table[i].nonce2 = i;
+
+	double *fifos = calloc(chips, sizeof(double));
+	struct timeval *timestamps = calloc(chips, sizeof(struct timeval));
+
+	gettimeofday(&now, NULL);
+	for (i=0;i<chips;i++)
+		memcpy(&timestamps[i], &now, sizeof(struct timeval));
+
+	double total_affect = 0;
+	for (i=0;i<chips;i++)
+	{
+		fifos[i] = first_feed;
+		total_affect -= first_feed / 2.0;
+	}
+
+	pthread_create(&rs_thread0, NULL, runsim_worker, NULL);
+	pthread_create(&rs_thread1, NULL, runsim_worker, NULL);
+//	pthread_create(&rs_thread2, NULL, runsim_worker, NULL);
+//	pthread_create(&rs_thread3, NULL, runsim_worker, NULL);
+
+	for (k=0;k<10;k++)
+	{
+		double neg = 0;
+		double total = 0;
+		for (i=0;i<chips;i++)
+		{
+			sem_wait(&work_queue);
+
+			gettimeofday(&now, NULL);
+
+			double elasped = now.tv_sec - timestamps[i].tv_sec + (now.tv_usec - timestamps[i].tv_usec) / 1000000.0;
+			fifos[i] -= elasped / worktime;
+			if (fifos[i] < 0)
+			{
+				neg += fifos[i];
+				fifos[i] = 0;
+			}
+
+			fifos[i] += 1;
+			if (fifos[i] > 16)
+				fifos[i] = 16;
+			total += fifos[i];
+			memcpy(&timestamps[i], &now, sizeof(struct timeval));
+		}
+		total_affect += neg;
+		fprintf(stdout, "round %d:\tneg:%.2lf\ttotal:%.2lf\n", k, neg, total);
+		if (neg == 0)
+			break;
+	}
+	fprintf(stdout, "total affect:%.2lf, %.2lf%%\n", total_affect, total_affect * worktime / chips / 500 * 100.0);
+}
+
 
 void main(int argc, char *argv[])
 {
@@ -305,6 +453,11 @@ void main(int argc, char *argv[])
 			int mem_m = atoi(argv[2]);
 			uint32_t max = (uint32_t)atof(argv[3]);
 			exhaust_nonce2(mem_m, max);
+			break;
+		}
+		case 'r':
+		{
+			runsim();
 			break;
 		}
 		default:

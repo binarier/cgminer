@@ -1144,6 +1144,8 @@ extern void print_summary(void);
 extern void adjust_quota_gcd(void);
 extern struct pool *add_pool(void);
 extern bool add_pool_details(struct pool *pool, bool live, char *url, char *user, char *pass);
+extern bool stale_work(struct work *work, bool share);
+extern struct work *get_work2();
 
 #define MAX_DEVICES 4096
 
@@ -1425,7 +1427,7 @@ struct work {
 	struct timeval	tv_work_found;
 	char		getwork_mode;
 
-#ifdef USE_CLOVER10
+#ifdef USE_CLOVER10a
 	unsigned char	midstate2[32];
 	uint64_t nonce22;
 	unsigned char merkle_root2[32];
