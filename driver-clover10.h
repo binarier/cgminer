@@ -17,8 +17,6 @@
 #define CLOVER10_CORES_PER_CHIP 128
 #define CLOVER10_PENDING_WORKS 20
 
-#define CLOVER10_MAX_CHIPS_PER_CHAIN 100
-
 #define CLOVER10_XTAL_FREQ 24000000
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
 
@@ -38,11 +36,9 @@ typedef struct
 	struct spi_config spicfg;
 	int chips;
 	pthread_mutex_t *spimutex;
-	int spi_gpio_cs;
 	int reset_gpio;
 
 	struct spi_ctx *spi_ctx;
-	int spi_cs_fd;
 	int reset_fd;
 } clover_chain_t;
 
@@ -88,11 +84,10 @@ typedef struct
 	bool flush;
 
 	//stat
-int stat_auto_restart;
-int stat_err_invalid;
-int stat_err_not_found;
-int stat_ok_result;
-
+	int stat_auto_restart;
+	int stat_err_invalid;
+	int stat_err_not_found;
+	int stat_ok_result;
 
 } clover_chip_t;
 
@@ -102,4 +97,8 @@ extern int opt_clover_spi_speed;
 extern int opt_clover_chain_speed;
 extern bool  opt_clover_fake_pow;
 extern int opt_clover_ntime_offset;
+extern int opt_clover_chips_per_chain;
+extern int opt_clover_device_diff;
+extern int opt_clover_pool_interval_ms;
+extern int opt_clover_device_freq;
 #endif

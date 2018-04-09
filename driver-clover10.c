@@ -27,16 +27,23 @@
 clover_nonce2_ctx_t *g_clover_ctx;
 
 pthread_mutex_t spi0mutex = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t spi1mutex = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t spi2mutex = PTHREAD_MUTEX_INITIALIZER;
 int opt_clover_spi_speed = CLOVER10_SPI_DEFAULT_SPEED;
 int opt_clover_chain_speed = CLOVER10_SPI_DEFAULT_SPEED * 2;
 bool  opt_clover_fake_pow = false;
 int opt_clover_ntime_offset = 60;
 int opt_clover_update_interval = 60;
 int opt_clover_rx_fifo_length = 8;
+int opt_clover_chips_per_chain = 63;
+int opt_clover_device_diff = 2;
+int opt_clover_pool_interval_ms = 100;
+int opt_clover_device_freq = 100;
+
 clover_chain_t clover10_chains[] = {
 		{
 				.name = "0",
-				.chips = 14,
+				.chips = 0,	//use opt_clover_chips_per_chain
 				.reset_gpio = 102,//PD6 3*32 + 6
 				.spicfg = {
 						.bus = 0,
@@ -44,12 +51,11 @@ clover_chain_t clover10_chains[] = {
 						.bits = 8,
 						.mode = SPI_MODE_3,
 				},
-				.spi_gpio_cs = 80,  //PC16   2*32 + 16
 				.spimutex = &spi0mutex,
 		},
 		{
 				.name = "1",
-				.chips = 14,
+				.chips = 0,	//use opt_clover_chips_per_chain
 				.reset_gpio = 103,//PD7 3*32 + 7
 				.spicfg = {
 						.bus = 0,
@@ -57,8 +63,19 @@ clover_chain_t clover10_chains[] = {
 						.bits = 8,
 						.mode = SPI_MODE_3,
 				},
-				.spi_gpio_cs = 75,//PC11 2*32 + 11
-				.spimutex = &spi0mutex,
+				.spimutex = &spi1mutex,
+		},
+		{
+				.name = "2",
+				.chips = 0,	//use opt_clover_chips_per_chain
+				.reset_gpio = 104,//PD8 3*32 + 8
+				.spicfg = {
+						.bus = 0,
+						.cs_line = 0,
+						.bits = 8,
+						.mode = SPI_MODE_3,
+				},
+				.spimutex = &spi2mutex,
 		},
 };
 
@@ -149,11 +166,7 @@ bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_s
 	dumpbin(LOG_DEBUG, "SPI Send:", tx_buf, length);
 
 	pthread_mutex_lock(chip->chain->spimutex);
-	if (chip->chain->spi_cs_fd && write(chip->chain->spi_cs_fd, "0", 1) != 1)
-		applog(LOG_ERR, "cs switch to low failed:%s", strerror(errno));
 	int spi_result = spi_transfer(chip->chain->spi_ctx, tx_buf, rx_buf, length);
-	if (chip->chain->spi_cs_fd && write(chip->chain->spi_cs_fd, "1", 1) != 1)
-		applog(LOG_ERR, "cs switch to high failed:%s", strerror(errno));
 	pthread_mutex_unlock(chip->chain->spimutex);
 
 	if (!spi_result)
@@ -280,7 +293,6 @@ bool read_nonce(clover_chip_t *chip, clover_result_t *result)
 	result->midstate0 = resp[0];
 	result->midstate1 = resp[1];
 	result->nonce = ntohl(*((uint32_t *)(resp + 2)));
-	//result->ntime = ntohl(*((uint32_t *)(resp + 6)));
 	result->ntime = *((uint32_t *)(resp + 6));
 
 	return true;
@@ -394,6 +406,7 @@ static void *clover_work_generator(void *v)
 
 		sem_post(&sem_work_queue);
 	}
+	return NULL;
 }
 static bool echofile(const char *filename, const char *content)
 {
@@ -469,25 +482,17 @@ static void clover10_detect(bool hotplug)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
 
-		chain->spicfg.speed = opt_clover_spi_speed;
-		if (!(chain->spi_ctx = spi_init(&chain->spicfg)))
-		{
-			applog(LOG_ERR, "SPI %d.%d init failed:%s", chain->spicfg.bus, chain->spicfg.cs_line,  strerror(errno));
-			continue;
-		}
-
-		if (chain->spi_gpio_cs)
-		{
-			if ((chain->spi_cs_fd = gpio_init(chain->spi_gpio_cs, false, true)) == -1)
-			{
-				applog(LOG_ERR, "GPIO %d of SPI %d.%d init failed:%s", chain->spi_gpio_cs, chain->spicfg.bus, chain->spicfg.cs_line,  strerror(errno));
-				continue;
-			}
-		}
-
 		if ((chain->reset_fd = gpio_init(chain->reset_gpio, false, false)) == -1)//default assert reset
 		{
 			applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->reset_gpio, chain->name, strerror(errno));
+			continue;
+		}
+
+		//first set spi to default lowest speed to config chips
+		chain->spicfg.speed = CLOVER10_SPI_DEFAULT_SPEED;
+		if (!(chain->spi_ctx = spi_init(&chain->spicfg)))
+		{
+			applog(LOG_ERR, "SPI %d.%d init failed:%s", chain->spicfg.bus, chain->spicfg.cs_line,  strerror(errno));
 			continue;
 		}
 
@@ -499,34 +504,38 @@ static void clover10_detect(bool hotplug)
 			applog(LOG_ERR, "GPIO %d of chain %s reset failed:%s", chain->reset_gpio, chain->name, strerror(errno));
 		}
 
+		if (chain->chips == 0)
+			chain->chips = opt_clover_chips_per_chain;
+
 		clover_chip_t *chips = calloc(chain->chips, sizeof(clover_chip_t));
 
 		for (j=chain->chips-1; j>=0; j--)
 		{
 			clover_chip_t *chip = &chips[j];
 			chip->id = j + 1;
-			chip->device_diff = 1;
-			chip->device_freq = 100;
+			chip->device_diff = opt_clover_device_diff;
+			chip->device_freq = opt_clover_device_freq;
 			chip->chain = chain;
 			chip->flush = true;
 			sprintf(chip->name, "C10-%d.%d", i, chip->id);
 		}
 
-		for (j=0; j<chain->chips; j++)
-
 		applog(LOG_INFO, "Setting chain %d speed to %d", i, opt_clover_chain_speed);
-
-		for (j=0; j<chain->chips; j++)
-			set_speed(&chips[j], opt_clover_chain_speed);
 
 		for (j=0;j<chain->chips;j++)
 		{
 			clover_chip_t *chip = &chips[j];
 			applog(LOG_INFO, "setting up chip %s", chip->name);
 
+			if (!set_speed(&chips[j], opt_clover_chain_speed))
+			{
+				applog(LOG_WARNING, "chip %s set speed failed, ignored", chip->name);
+				continue;
+			}
+
 			if (!write_register(chip, 0, 0x8))
 			{
-				applog(LOG_WARNING, "chip %s reset failed, ignored", chip->name);
+				applog(LOG_WARNING, "chip %s soft reset failed, ignored", chip->name);
 				continue;
 			}
 
@@ -547,13 +556,26 @@ static void clover10_detect(bool hotplug)
 			//create cgpu for the chip
 			struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
 			cgpu->drv = &clover10_drv;
-			cgpu->name = "C10";
+			cgpu->name = chip->name;
 			cgpu->threads = 1;
 			cgpu->device_data = chip;
 			add_cgpu(cgpu);
 			found = true;
 
 			cgsleep_ms(5);
+		}
+
+		//at last, set spi speed to specified speed
+		if (opt_clover_spi_speed != chain->spicfg.speed)
+		{
+			spi_exit(chain->spi_ctx);
+
+			chain->spicfg.speed = opt_clover_spi_speed;
+			if (!(chain->spi_ctx = spi_init(&chain->spicfg)))
+			{
+				applog(LOG_ERR, "SPI %d.%d init failed:%s", chain->spicfg.bus, chain->spicfg.cs_line,  strerror(errno));
+				continue;
+			}
 		}
 	}
 	pthread_t thread;
