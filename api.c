@@ -28,7 +28,7 @@
 
 #if defined(USE_BFLSC) || defined(USE_AVALON) || defined(USE_AVALON2) || defined(USE_AVALON4) || \
   defined(USE_HASHFAST) || defined(USE_BITFURY) || defined(USE_BITFURY16) || defined(USE_BLOCKERUPTER) || defined(USE_KLONDIKE) || \
-	defined(USE_KNC) || defined(USE_BAB) || defined(USE_DRILLBIT) || \
+	defined(USE_KNC) || defined(USE_BAB) || defined(USE_DRAGONMINT_T1) || defined(USE_DRILLBIT) || \
 	defined(USE_MINION) || defined(USE_COINTERRA) || defined(USE_BITMINE_A1) || \
 	defined(USE_ANT_S1) || defined(USE_ANT_S2) || defined(USE_ANT_S3) || defined(USE_SP10) || \
 	defined(USE_SP30) || defined(USE_ICARUS) || defined(USE_HASHRATIO) || defined(USE_AVALON_MINER) || \
@@ -186,10 +186,13 @@ static const char *DEVICECODE = ""
 			"BFU "
 #endif
 #ifdef USE_BLOCKERUPTER
-                        "BET "
+			"BET "
 #endif
 #ifdef USE_DRILLBIT
 			"DRB "
+#endif
+#ifdef USE_DRAGONMINT_T1
+			"DT1 "
 #endif
 #ifdef USE_HASHFAST
 			"HFA "
@@ -2025,7 +2028,8 @@ static void ascstatus(struct io_data *io_data, int asc, bool isjson, bool precom
 
 		status = (char *)status2str(cgpu->status);
 
-		root = api_add_int(root, "ASC", &asc, false);
+//		root = api_add_int(root, "ASC", &asc, false);
+		root = api_add_int(root, "ASC", &cgpu->chainNum, false);
 		root = api_add_string(root, "Name", cgpu->drv->name, false);
 		root = api_add_int(root, "ID", &(cgpu->device_id), false);
 		root = api_add_string(root, "Enabled", enabled, false);
@@ -2571,6 +2575,7 @@ static void poolstatus(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
 			root = api_add_const(root, "Stratum URL", BLANK, false);
 			root = api_add_diff(root, "Stratum Difficulty", &(sdiff0), false);
 		}
+		root = api_add_bool(root, "Has Vmask", &(pool->vmask), false);
 		root = api_add_bool(root, "Has GBT", &(pool->has_gbt), false);
 		root = api_add_uint64(root, "Best Share", &(pool->best_diff), true);
 		double rejp = (pool->diff_accepted + pool->diff_rejected + pool->diff_stale) ?

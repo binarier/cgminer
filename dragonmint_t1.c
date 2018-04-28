@@ -1,0 +1,1130 @@
+/*
+ * Copyright 2018 Con Kolivas <kernel@kolivas.org>
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation; either version 3 of the License, or (at your option)
+ * any later version.  See COPYING for more details.
+ */
+
+#include <stdlib.h>
+#include <assert.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <unistd.h>
+#include <stdbool.h>
+
+#include "logging.h"
+#include "miner.h"
+#include "util.h"
+
+#include "dragonmint_t1.h"
+#include "dm_temp_ctrl.h"
+
+#define MUL_COEF 1.248
+
+int opt_diff=0;
+
+static const uint32_t difficult_Tbl[24] = {
+	0x1d00ffff,// 1
+	0x1d007fff,// 2
+	0x1d005fff,// 3
+	0x1d003fff,// 4
+	0x1d001fff,// 8
+	0x1d000fff,// 16
+	0x1d0007ff,// 32
+	0x1d0006ff,// 37
+	0x1d0005ff,// 43
+	0x1d0004ff,// 52
+	0x1d0003ff,// 65
+	0x1d0002ff,// 86
+	0x1d00027f,// 103
+	0x1d0001ff,// 129
+	0x1c00ffff,// 256
+	0x1c007fff,// 512
+	0x1b3fffff,// 1024
+	0x1b1fffff,// 2048
+	0x1b0fffff,// 4096
+	0x1b07ffff,// 8192
+	0x1b03ffff,// 16384
+	0x1b01ffff,// 32768
+	0x1b00ffff,// 65536
+	0x1b007fff,// 131072
+};
+
+const struct PLL_Clock PLL_Clk_12Mhz[142]={
+	{0,120,  T1_PLL(1, 80, 3)}, //default
+	{1,125,  T1_PLL(1, 83, 3)}, //
+	{2,129,  T1_PLL(1, 86, 3)},
+	{3,140,  T1_PLL(1, 93, 3)},
+	{4,159,  T1_PLL(1, 53, 2)},
+	{5,171,  T1_PLL(1, 57, 2)},
+	{6,180,  T1_PLL(1, 60, 2)},
+	{7,189,  T1_PLL(1, 63, 2)},
+	{8,201,  T1_PLL(1, 67, 2)},
+	{9,210,  T1_PLL(1, 70, 2)},
+	{10,  219,  T1_PLL(1, 73, 2)},
+	{11,  231,  T1_PLL(1, 77, 2)},
+	{12,  240,  T1_PLL(1, 80, 2)},
+	{13,  249,  T1_PLL(1, 83, 2)},
+	{14,  261,  T1_PLL(1, 87, 2)},
+	{15,  270,  T1_PLL(1, 90, 2)},
+	{16,  279,  T1_PLL(1, 93, 2)},
+	{17,  291,  T1_PLL(1, 97, 2)},
+	{18,  300,  T1_PLL(1, 50, 1)},
+	{19,  312,  T1_PLL(1, 52, 1)},
+	{20,  318,  T1_PLL(1, 53, 1)},
+	{21,  330,  T1_PLL(1, 55, 1)},
+	{22,  342,  T1_PLL(1, 57, 1)},
+	{23,  348,  T1_PLL(1, 58, 1)},
+	{24,  360,  T1_PLL(1, 60, 1)},
+	{25,  372,  T1_PLL(1, 62, 1)},
+	{26,  378,  T1_PLL(1, 63, 1)},
+	{27,  390,  T1_PLL(1, 65, 1)},
+	{28,  402,  T1_PLL(1, 67, 1)},
+	{29,  408,  T1_PLL(1, 68, 1)},
+	{30,  420,  T1_PLL(1, 70, 1)},
+	{31,  432,  T1_PLL(1, 72, 1)},
+	{32,  438,  T1_PLL(1, 73, 1)},
+	{33,  450,  T1_PLL(1, 75, 1)},
+	{34,  462,  T1_PLL(1, 77, 1)},
+	{35,  468,  T1_PLL(1, 78, 1)},
+	{36,  480,  T1_PLL(1, 80, 1)},
+	{37,  492,  T1_PLL(1, 82, 1)},
+	{38,  498,  T1_PLL(1, 83, 1)},
+	{39,  510,  T1_PLL(1, 85, 1)},
+	{40,  522,  T1_PLL(1, 87, 1)},
+	{41,  528,  T1_PLL(1, 88, 1)},
+	{42,  540,  T1_PLL(1, 90, 1)},
+	{43,  552,  T1_PLL(1, 92, 1)},
+	{44,  558,  T1_PLL(1, 93, 1)},
+	{45,  570,  T1_PLL(1, 95, 1)},
+	{46,  582,  T1_PLL(1, 97, 1)},
+	{47,  588,  T1_PLL(1, 98, 1)},
+	{48,  600,  T1_PLL(1, 50, 0)},
+	{49,  612,  T1_PLL(1, 51, 0)},
+	{50,  624,  T1_PLL(1, 52, 0)},
+	{51,  630,  T1_PLL(2, 105,0)},
+	{52,  636,  T1_PLL(1, 53, 0)},
+	{53,  648,  T1_PLL(1, 54, 0)},
+	{54,  660,  T1_PLL(1, 55, 0)},
+	{55,  672,  T1_PLL(1, 56, 0)},
+	{56,  684,  T1_PLL(1, 57, 0)},
+	{57,  690,  T1_PLL(2, 115,0)},
+	{58,  696,  T1_PLL(1, 58, 0)},
+	{59,  708,  T1_PLL(1, 59, 0)},
+	{60,  720,  T1_PLL(1, 60, 0)},
+	{61,  732,  T1_PLL(1, 61, 0)},
+	{62,  744,  T1_PLL(1, 62, 0)},
+	{63,  750,  T1_PLL(2, 125,0)},
+	{64,  756,  T1_PLL(1, 63, 0)},
+	{65,  768,  T1_PLL(1, 64, 0)},
+	{66,  780,  T1_PLL(1, 65, 0)},
+	{67,  792,  T1_PLL(1, 66, 0)},
+	{68,  804,  T1_PLL(1, 67, 0)},
+	{69,  810,  T1_PLL(2, 135,0)},
+	{70,  816,  T1_PLL(1, 68, 0)},
+	{71,  828,  T1_PLL(1, 69, 0)},
+	{72,  840,  T1_PLL(1, 70, 0)},
+	{73,  852,  T1_PLL(1, 71, 0)},
+	{74,  864,  T1_PLL(1, 72, 0)},
+	{75,  870,  T1_PLL(2, 145,0)},
+	{76,  876,  T1_PLL(1, 73, 0)},
+	{77,  888,  T1_PLL(1, 74, 0)},
+	{78,  900,  T1_PLL(1, 75, 0)},
+	{79,  912,  T1_PLL(1, 76, 0)},
+	{80,  924,  T1_PLL(1, 77, 0)},
+	{81,  930,  T1_PLL(2, 155,0)},
+	{82,  936,  T1_PLL(1, 78, 0)},
+	{83,  948,  T1_PLL(1, 79, 0)},
+	{84,  960,  T1_PLL(1, 80, 0)},
+	{85,  972,  T1_PLL(1, 81, 0)},
+	{86,  984,  T1_PLL(1, 82, 0)},
+	{87,  990,  T1_PLL(2, 165,0)},
+	{88,  996,  T1_PLL(1, 83, 0)},
+	{89,  1008, T1_PLL(1, 84, 0)},
+	{90,  1020, T1_PLL(1, 85, 0)},
+	{91,  1032, T1_PLL(1, 86, 0)},
+	{92,  1044, T1_PLL(1, 87, 0)},
+	{93,  1050, T1_PLL(2, 175,0)},
+	{94,  1056, T1_PLL(1, 88, 0)},
+	{95,  1068, T1_PLL(1, 89, 0)},
+	{96,  1080, T1_PLL(1, 90, 0)},
+	{97,  1092, T1_PLL(1, 91, 0)},
+	{98,  1104, T1_PLL(1, 92, 0)},
+	{99,  1110, T1_PLL(2, 185,0)},
+	{100, 1116, T1_PLL(1, 93, 0)},
+	{101, 1128, T1_PLL(1, 94, 0)},
+	{102, 1140, T1_PLL(1, 95, 0)},
+	{103, 1152, T1_PLL(1, 96, 0)},
+	{104, 1164, T1_PLL(1, 97, 0)},
+	{105, 1170, T1_PLL(2, 195,0)},
+	{106, 1176, T1_PLL(1, 98, 0)},
+	{107, 1188, T1_PLL(1, 99, 0)},
+	{108, 1200, T1_PLL(1, 100,0)},
+	{109, 1212, T1_PLL(1, 101,0)},
+	{110, 1224, T1_PLL(1, 102,0)},
+	{111, 1236, T1_PLL(1, 103,0)},
+	{112, 1248, T1_PLL(1, 104,0)},
+	{113, 1260, T1_PLL(1, 105,0)},
+	{114, 1272, T1_PLL(1, 106,0)},
+	{115, 1284, T1_PLL(1, 107,0)},
+	{116, 1296, T1_PLL(1, 108,0)},
+	{117, 1308, T1_PLL(1, 109,0)},
+	{118, 1320, T1_PLL(2, 110,0)},
+	{119, 1332, T1_PLL(1, 111,0)},
+	{120, 1344, T1_PLL(1, 112,0)},
+	{121, 1356, T1_PLL(1, 113,0)},
+	{122, 1368, T1_PLL(1, 114,0)},
+	{123, 1380, T1_PLL(1, 115,0)},
+	{124, 1392, T1_PLL(2, 116,0)},
+	{125, 1404, T1_PLL(1, 117,0)},
+	{126, 1416, T1_PLL(1, 118,0)},
+	{127, 1428, T1_PLL(1, 119,0)},
+	{128, 1440, T1_PLL(1, 120,0)},
+	{129, 1452, T1_PLL(1, 121,0)},
+	{130, 1464, T1_PLL(1, 122,0)},
+	{131, 1476, T1_PLL(1, 123,0)},
+	{132, 1488, T1_PLL(1, 124,0)},
+	{133, 1500, T1_PLL(1, 125,0)},
+	{134, 1512, T1_PLL(1, 126,0)},
+	{135, 1524, T1_PLL(1, 127,0)},
+	{136, 1536, T1_PLL(1, 128,0)},
+	{137, 1548, T1_PLL(1, 129,0)},
+	{138, 1560, T1_PLL(1, 130,0)},
+	{139, 1572, T1_PLL(1, 131,0)},
+	{140, 1584, T1_PLL(1, 132,0)},
+	{141, 1596, T1_PLL(1, 133,0)}
+};
+
+const uint8_t default_reg[142][REG_LENGTH] =
+{
+	{0x02, 0x50, 0x40, 0xc2, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //120 MHz
+	{0x02, 0x53, 0x40, 0xc2, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //125 MHz
+	{0x02, 0x56, 0x40, 0xc2, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //129 MHz
+	{0x02, 0x5d, 0x40, 0xc2, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //140 MHz
+	{0x02, 0x35, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //159 MHz
+	{0x02, 0x39, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //171 MHz
+	{0x02, 0x3c, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //180 MHz
+	{0x02, 0x3f, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //189 MHz
+	{0x02, 0x43, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //201 MHz
+	{0x02, 0x46, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //210 MHz
+	{0x02, 0x49, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //219 MHz
+	{0x02, 0x4d, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //231 MHz
+	{0x02, 0x50, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //240 MHz
+	{0x02, 0x53, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //249 MHz
+	{0x02, 0x57, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //261 MHz
+	{0x02, 0x5a, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //270 MHz
+	{0x02, 0x5d, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //279 MHz
+	{0x02, 0x61, 0x40, 0x82, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //291 MHz
+	{0x02, 0x32, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //300 MHz
+	{0x02, 0x34, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //312 MHz
+	{0x02, 0x35, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //318 MHz
+	{0x02, 0x37, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //330 MHz
+	{0x02, 0x39, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //342 MHz
+	{0x02, 0x3a, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //348 MHz
+	{0x02, 0x3c, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //360 MHz
+	{0x02, 0x3e, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //372 MHz
+	{0x02, 0x3f, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //378 MHz
+	{0x02, 0x41, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //390 MHz
+	{0x02, 0x43, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //402 MHz
+	{0x02, 0x44, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //408 MHz
+	{0x02, 0x46, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //420 MHz
+	{0x02, 0x48, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //432 MHz
+	{0x02, 0x49, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //438 MHz
+	{0x02, 0x4b, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //450 MHz
+	{0x02, 0x4d, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //462 MHz
+	{0x02, 0x4e, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //468 MHz
+	{0x02, 0x50, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //480 MHz
+	{0x02, 0x52, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //492 MHz
+	{0x02, 0x53, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //498 MHz
+	{0x02, 0x55, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //510 MHz
+	{0x02, 0x57, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //522 MHz
+	{0x02, 0x58, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //528 MHz
+	{0x02, 0x5a, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //540 MHz
+	{0x02, 0x5c, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //552 MHz
+	{0x02, 0x5d, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //558 MHz
+	{0x02, 0x5f, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //570 MHz
+	{0x02, 0x61, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //582 MHz
+	{0x02, 0x62, 0x40, 0x42, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //588 MHz
+	{0x02, 0x32, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x24, 0xff, 0xff},  //600 MHz
+	{0x02, 0x33, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //612 MHz
+	{0x02, 0x34, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //624 MHz
+	{0x04, 0x69, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //630 MHz
+	{0x02, 0x35, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //636 MHz
+	{0x02, 0x36, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //648 MHz
+	{0x02, 0x37, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //660 MHz
+	{0x02, 0x38, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //672 MHz
+	{0x02, 0x39, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //684 MHz
+	{0x04, 0x73, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //690 MHz
+	{0x02, 0x3a, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //696 MHz
+	{0x02, 0x3b, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //708 MHz
+	{0x02, 0x3c, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //720 MHz
+	{0x02, 0x3d, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //732 MHz
+	{0x02, 0x3e, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //744 MHz
+	{0x04, 0x7d, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //750 MHz
+	{0x02, 0x3f, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //756 MHz
+	{0x02, 0x40, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //768 MHz
+	{0x02, 0x41, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //780 MHz
+	{0x02, 0x42, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //792 MHz
+	{0x02, 0x43, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //804 MHz
+	{0x04, 0x87, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //810 MHz
+	{0x02, 0x44, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //816 MHz
+	{0x02, 0x45, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //828 MHz
+	{0x02, 0x46, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //840 MHz
+	{0x02, 0x47, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //852 MHz
+	{0x02, 0x48, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //864 MHz
+	{0x04, 0x91, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //870 MHz
+	{0x02, 0x49, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //876 MHz
+	{0x02, 0x4a, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //888 MHz
+	{0x02, 0x4b, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //900 MHz
+	{0x02, 0x4c, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //912 MHz
+	{0x02, 0x4d, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //924 MHz
+	{0x04, 0x9b, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //930 MHz
+	{0x02, 0x4e, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //936 MHz
+	{0x02, 0x4f, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //948 MHz
+	{0x02, 0x50, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //960 MHz
+	{0x02, 0x51, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //972 MHz
+	{0x02, 0x52, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //984 MHz
+	{0x04, 0xa5, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //990 MHz
+	{0x02, 0x53, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //996 MHz
+	{0x02, 0x54, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1008 MHz
+	{0x02, 0x55, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1020 MHz
+	{0x02, 0x56, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1032 MHz
+	{0x02, 0x57, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1044 MHz
+	{0x04, 0xaf, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1050 MHz
+	{0x02, 0x58, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1056 MHz
+	{0x02, 0x59, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1068 MHz
+	{0x02, 0x5a, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1080 MHz
+	{0x02, 0x5b, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1092 MHz
+	{0x02, 0x5c, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1104 MHz
+	{0x04, 0xb9, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1110 MHz
+	{0x02, 0x5d, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1116 MHz
+	{0x02, 0x5e, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1128 MHz
+	{0x02, 0x5f, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1140 MHz
+	{0x02, 0x60, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1152 MHz
+	{0x02, 0x61, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1164 MHz
+	{0x04, 0xc3, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1170 MHz
+	{0x02, 0x62, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1176 MHz
+	{0x02, 0x63, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1188 MHz
+	{0x02, 0x64, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1200 MHz
+	{0x02, 0x65, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1212 MHz
+	{0x02, 0x66, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1224 MHz
+	{0x02, 0x67, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1236 MHz
+	{0x02, 0x68, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1248 MHz
+	{0x02, 0x69, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1260 MHz
+	{0x02, 0x6a, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1272 MHz
+	{0x02, 0x6b, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1284 MHz
+	{0x02, 0x6c, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1296 MHz
+	{0x02, 0x6d, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1308 MHz
+	{0x02, 0x6e, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1320 MHz
+	{0x02, 0x6f, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1332 MHz
+	{0x02, 0x70, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1344 MHz
+	{0x02, 0x71, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1356 MHz
+	{0x02, 0x72, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1368 MHz
+	{0x02, 0x73, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1380 MHz
+	{0x02, 0x74, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1392 MHz
+	{0x02, 0x75, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1404 MHz
+	{0x02, 0x76, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1416 MHz
+	{0x02, 0x77, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1428 MHz
+	{0x02, 0x78, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1440 MHz
+	{0x02, 0x79, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1452 MHz
+	{0x02, 0x7a, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1464 MHz
+	{0x02, 0x7b, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1476 MHz
+	{0x02, 0x7c, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1488 MHz
+	{0x02, 0x7d, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1500 MHz
+	{0x02, 0x7e, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1512 MHz
+	{0x02, 0x7f, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1524 MHz
+	{0x02, 0x80, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1536 MHz
+	{0x02, 0x81, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1548 MHz
+	{0x02, 0x82, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1560 MHz
+	{0x02, 0x83, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1572 MHz
+	{0x02, 0x84, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff},  //1584 MHz
+	{0x02, 0x85, 0x40, 0x02, 0x00, 0x00, 0x80, 0xa0, 0x00, 0x20, 0xff, 0xff}   //1596 MHz
+};
+
+extern struct T1_chain *chain[MAX_CHAIN_NUM];
+extern hardware_version_e g_hwver;
+//int chain_voltage_flag[MAX_CHAIN_NUM] = {0};
+int chain_encore_flag[MAX_CHAIN_NUM] = {0};
+extern int encore_flag[MAX_CHAIN_NUM];
+bool alreadyRetryFull = false;
+
+#if 0
+const unsigned short wCRCTalbeAbs[] =
+{
+	0x0000, 0xCC01, 0xD801, 0x1400,
+	0xF001, 0x3C00, 0x2800, 0xE401,
+	0xA001, 0x6C00, 0x7800, 0xB401,
+	0x5000, 0x9C01, 0x8801, 0x4400,
+};
+
+unsigned short CRC16_2(unsigned char* pchMsg, unsigned short wDataLen)
+{
+	volatile unsigned short wCRC = 0xFFFF;
+	unsigned short i;
+	unsigned char chChar;
+
+	for (i = 0; i < wDataLen; i++)
+	{
+		chChar = *pchMsg++;
+		wCRC = wCRCTalbeAbs[(chChar ^ wCRC) & 15] ^ (wCRC >> 4);
+		wCRC = wCRCTalbeAbs[((chChar >> 4) ^ wCRC) & 15] ^ (wCRC >> 4);
+	}
+
+	return wCRC;
+}
+#endif
+
+static void applog_hexdump(char *prefix, uint8_t *buff, int len, int level)
+{
+	static char line[512];
+	char *pos = line;
+	int i;
+	if (len < 1)
+	{
+		return;
+	}
+
+	pos += sprintf(pos, "%s: %d bytes:", prefix, len);
+	for (i = 0; i < len; i++)
+	{
+		if (i > 0 && (i % 32) == 0)
+		{
+			applog(LOG_INFO, "%s", line);
+			pos = line;
+			pos += sprintf(pos, "\t");
+		}
+		pos += sprintf(pos, "%.2X ", buff[i]);
+	}
+	applog(level, "%s", line);
+}
+
+void hexdump(char *prefix, uint8_t *buff, int len)
+{
+	applog_hexdump(prefix, buff, len, LOG_WARNING);
+}
+
+void hexdump_error(char *prefix, uint8_t *buff, int len)
+{
+	applog_hexdump(prefix, buff, len, LOG_ERR);
+}
+
+bool dm_cmd_resetall(uint8_t chain_id, uint8_t chip_id, uint8_t *result)
+{
+    uint8_t cmd[2] = {0x0, 0x0};
+
+    return mcompat_cmd_reset(chain_id, chip_id, cmd, result);
+}
+
+bool dm_cmd_resetjob(uint8_t chain_id, uint8_t chip_id, uint8_t *result)
+{
+    uint8_t cmd[2] = {0xed, 0xed};
+
+    return mcompat_cmd_reset(chain_id, chip_id, cmd, result);
+}
+
+bool dm_cmd_resetbist(uint8_t chain_id, uint8_t chip_id, uint8_t *result)
+{
+    uint8_t cmd[2] = {0x20, 0x20};
+
+    return mcompat_cmd_reset(chain_id, chip_id, cmd, result);
+}
+
+int T1_ConfigT1PLLClock(uint32_t optPll)
+{
+	int i;
+	int T1Pll = 0;
+
+	if (optPll>0)
+	{
+		if (optPll<=PLL_Clk_12Mhz[0].speedMHz)
+		{
+			T1Pll=0; //found
+		}
+		else
+		{
+			for(i=1;i<142;i++)
+			{
+				if ((optPll<PLL_Clk_12Mhz[i].speedMHz)&&(optPll>=PLL_Clk_12Mhz[i-1].speedMHz))
+				{
+					T1Pll=i-1; //found
+					break;
+				}
+			}
+		}
+
+		//applog(LOG_NOTICE, "T1 = %d,%d",optPll,T1Pll);
+		//applog(LOG_NOTICE, "T1 PLL Clock = %dMHz",PLL_Clk_12Mhz[T1Pll].speedMHz);
+	}
+
+	return T1Pll;
+}
+
+bool T1_SetT1PLLClock(struct T1_chain *t1, int pllClkIdx, int chip_id)
+{
+	uint8_t temp_reg[REG_LENGTH];
+	int cid = t1->chain_id;
+
+//	if (clear_wait_st_idle(cid, 1000) != XST_SUCCESS) {
+//		applog(LOG_WARNING, "Failed to clear st idle on T1 %d in T1_SetT1PLLClock", cid);
+//		return false;
+//	}
+	memcpy(temp_reg, default_reg[pllClkIdx], REG_LENGTH);
+	if (!mcompat_cmd_write_register(cid, chip_id, temp_reg, REG_LENGTH)) {
+		applog(LOG_WARNING, "Failed to set PLL Lv.%d on T1 %d in T1_SetT1PLLClock", pllClkIdx, cid);
+		return false;
+	}
+	if (chip_id) {
+		applog(LOG_WARNING, "T1 %d chip %d PLL set to %d %d MHz", cid, chip_id,
+		       pllClkIdx, PLL_Clk_12Mhz[pllClkIdx].speedMHz);
+	} else {
+		int i;
+
+		applog(LOG_INFO, "T1 %d PLL set to %d %d MHz", cid,
+		       pllClkIdx, PLL_Clk_12Mhz[pllClkIdx].speedMHz);
+		/* Sets chain pll(0) and all chips */
+		for (i = 0; i < MAX_CHAIN_NUM; i++)
+			t1[i].pll = pllClkIdx;
+	}
+	cgsleep_ms(120);
+
+//	mcompat_cmd_read_register(cid, chip_id, temp_reg, REG_LENGTH);
+
+	return true;
+}
+
+uint8_t *create_job(uint8_t chip_id, uint8_t job_id, struct work *work)
+{
+	double sdiff = work->device_diff;
+	uint8_t tmp_buf[JOB_LENGTH];
+	uint16_t crc;
+	uint8_t i;
+
+	static uint8_t job[JOB_LENGTH] = {
+		/* command */
+		0x00, 0x00,
+		/* midstate3 */
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		/* midstate2 */
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		/* midstate1 */
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		/* midstate0 */
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		/* wdata */
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00,
+		/* start nonce */
+		0x00, 0x00, 0x00, 0x00,
+		/* difficulty 1 */
+		0xff, 0xff, 0x00, 0x1d,
+		/* end nonce */
+		0xff, 0xff, 0xff, 0xff,
+		0x00, 0x00, 0x00, 0x00,
+		/* crc data */
+		0x00, 0x00, 0x00, 0x00
+	};
+
+	uint32_t *p1 = (uint32_t *) &job[130];
+	uint32_t *p2 = (uint32_t *) (work->data + 64);
+	uint32_t diffIdx;
+	//uint32_t diffIdx,*diff=(uint32_t*)&job[50];	//difficulty pointer
+
+	job[0] = (job_id << 4) | CMD_WRITE_JOB_T1;		// fixed by duanhao
+	job[1] = chip_id;
+
+	swab256(job + 2, work->midstate3);
+	swab256(job + 34, work->midstate2);
+	swab256(job + 66, work->midstate1);
+	swab256(job + 98, work->midstate);
+	p1 = (uint32_t *) &job[130];
+	p2 = (uint32_t *) (work->data + 64);
+	p1[0] = bswap_32(p2[0]);
+	p1[1] = bswap_32(p2[1]);
+	p1[2] = bswap_32(p2[2]);
+
+	uint8_t diff[4] = {0x1e, 0x03, 0xff, 0xff};
+
+	if (sdiff>131072)
+		memcpy(diff, &(difficult_Tbl[23]), 4);
+	else if (sdiff>65536)
+		memcpy(diff, &(difficult_Tbl[22]), 4);
+	else if (sdiff>32767)
+		memcpy(diff, &(difficult_Tbl[21]), 4);
+	else if (sdiff>16383)
+		memcpy(diff, &(difficult_Tbl[20]), 4);
+	else if (sdiff>8191)
+		memcpy(diff, &(difficult_Tbl[19]), 4);
+	else if (sdiff>4095)
+		memcpy(diff, &(difficult_Tbl[18]), 4);
+	else if (sdiff>2047)
+		memcpy(diff, &(difficult_Tbl[17]), 4);
+	else if (sdiff>1023)
+		memcpy(diff, &(difficult_Tbl[16]), 4);
+	else if (sdiff > 511)
+		memcpy(diff, &(difficult_Tbl[15]), 4);
+	else if (sdiff > 255)
+		memcpy(diff, &(difficult_Tbl[14]), 4);
+	else {
+		if (opt_diff>=1&&opt_diff<=17)
+		{
+			diffIdx=opt_diff-1;
+			memcpy(diff, &(difficult_Tbl[diffIdx]), 4);
+		}
+		else
+			memcpy(diff, &(difficult_Tbl[13]), 4);
+	}
+
+	memcpy(job+146, diff, 4);
+
+	memset(tmp_buf, 0, sizeof(tmp_buf));
+	for(i = 0; i < 79; i++)
+	{
+		tmp_buf[(2 * i) + 1] = job[(2 * i) + 0];
+		tmp_buf[(2 * i) + 0] = job[(2 * i) + 1];
+	}
+	crc = CRC16_2(tmp_buf, 158);
+	job[158] = (uint8_t)((crc >> 8) & 0xff);
+	job[159] = (uint8_t)((crc >> 0) & 0xff);
+
+	//applog(LOG_NOTICE, "[create job] %d \r", sdiff);
+	//hexdump("job:", job, JOB_LENGTH);
+
+	return job;
+}
+
+
+
+
+#define COOLDOWN_MS (30 * 1000)
+#define DISABLE_CHIP_FAIL_THRESHOLD 3
+#define LEAST_CORE_ONE_CHAIN 603
+#define RESET_CHAIN_CNT 2
+
+
+
+/********** disable / re-enable related section (temporary for testing) */
+int get_current_ms(void)
+{
+	cgtimer_t ct;
+	cgtimer_time(&ct);
+	return cgtimer_to_ms(&ct);
+}
+
+bool is_chip_disabled(struct T1_chain *t1, uint8_t chip_id)
+{
+	struct T1_chip *chip = &t1->chips[chip_id - 1];
+	return chip->disabled || chip->cooldown_begin != 0;
+}
+
+/* check and disable chip, remember time */
+void disable_chip(struct T1_chain *t1, uint8_t chip_id)
+{
+//    flush_spi(t1);
+	struct T1_chip *chip = &t1->chips[chip_id - 1];
+	int cid = t1->chain_id;
+	if (is_chip_disabled(t1, chip_id)) {
+		applog(LOG_WARNING, "%d: chip %d already disabled",
+		       cid, chip_id);
+		return;
+	}
+	applog(LOG_WARNING, "%d: temporary disabling chip %d", cid, chip_id);
+	chip->cooldown_begin = get_current_ms();
+}
+
+bool set_work(struct T1_chain *t1, uint8_t chip_id, struct work *work, uint8_t queue_states)
+{
+	int cid = t1->chain_id;
+	struct T1_chip *chip = &t1->chips[chip_id - 1];
+	bool retval = false;
+
+	int job_id = chip->last_queued_id + 1;
+
+	//if (chip_id==1) applog(LOG_INFO, "%d: queuing chip %d with job_id %d, state=0x%02x", cid, chip_id, job_id, queue_states);
+	//applog(LOG_INFO, "%d: queuing chip %d with job_id %d, state=0x%02x", cid, chip_id, job_id, queue_states);
+	if (job_id == (queue_states & 0x0f) || job_id == (queue_states >> 4))
+	{
+		applog(LOG_WARNING, "%d: job overlap: %d, 0x%02x", cid, job_id, queue_states);
+	}
+
+	if (chip->work[chip->last_queued_id] != NULL)
+	{
+		free_work(chip->work[chip->last_queued_id]);
+		retval = true;
+	}
+	uint8_t *jobdata = create_job(chip_id, job_id, work);
+	if (!mcompat_cmd_write_job(cid, chip_id, jobdata, JOB_LENGTH))
+	{
+		/* give back work */
+		free_work(work);
+		applog(LOG_ERR, "%d: failed to set work for chip %d.%d", cid, chip_id, job_id);
+		disable_chip(t1, chip_id);
+	}
+	else
+	{
+		chip->work[chip->last_queued_id] = work;
+		chip->last_queued_id++;
+		chip->last_queued_id &= 3;
+	}
+	/*
+	 * if (chip_id == 10)
+	 * {
+	 * cgtime(&tvCurr);
+	 * timersub(&tvCurr, &tvLast, &tvDiff);
+	 * applog(LOG_NOTICE, "CCCCCCCTime.tv_sec:%d,tv_usec:%d.", tvDiff.tv_sec,tvDiff.tv_usec);
+	 * cgtime(&tvLast);
+	}
+	*/
+	return retval;
+}
+
+bool get_nonce(struct T1_chain *t1, uint8_t *nonce, uint8_t *chip_id, uint8_t *job_id, uint8_t *micro_job_id)
+{
+	uint8_t buffer[10];
+
+	memset(buffer, 0, sizeof(buffer));
+
+	if (mcompat_cmd_read_nonce(t1->chain_id, buffer, NONCE_LEN))
+	{
+		*job_id = buffer[0] >> 4;
+		*chip_id = buffer[1];
+		*(uint16_t *)micro_job_id = buffer[3];
+		memcpy(nonce, buffer + 4, 4);
+
+		applog(LOG_INFO, "Got nonce for chain%d / chip%d / nonce 0x%08x",
+			t1->chain_id, *chip_id, *(uint32_t*)nonce);
+
+		return true;
+	}
+
+	return false;
+}
+
+bool check_chip(struct T1_chain *t1, int i)
+{
+	uint8_t buffer[REG_LENGTH] = {0};
+	int cid = t1->chain_id;
+	int chip_id = i + 1;
+
+	if (!mcompat_cmd_read_register(cid, chip_id, buffer, REG_LENGTH))
+	{
+		applog(LOG_WARNING, "%d: Failed to read register for "
+				"chip %d -> disabling", cid, chip_id);
+		t1->chips[i].num_cores = 0;
+		t1->chips[i].disabled = true;
+		return false;
+	}
+	else
+	{
+		//hexdump("check chip:", buffer, REG_LENGTH);
+	}
+
+	t1->chips[i].num_cores = buffer[11];
+	t1->num_cores += t1->chips[i].num_cores;
+	//applog(LOG_WARNING, "%d: Found chip %d with %d active cores",
+	//  cid, chip_id, t1->chips[i].num_cores);
+
+	memcpy(t1->chips[i].reg, buffer, REG_LENGTH);
+    t1->chips[i].temp= mcompat_temp_to_centigrade(
+		0x000003ff & ((buffer[7] << 8) | buffer[8]));
+
+	if (t1->chips[i].num_cores < BROKEN_CHIP_THRESHOLD)
+	{
+		applog(LOG_WARNING, "%d: broken chip %d with %d active "
+		"cores (threshold = %d)", cid, chip_id,
+		       t1->chips[i].num_cores, BROKEN_CHIP_THRESHOLD);
+		//set low pll
+		//T1_SetT1PLLClock(t1, BROKEN_CHIP_SYS_CLK, chip_id);
+		
+		t1->chips[i].disabled = true;
+		t1->num_cores -= t1->chips[i].num_cores;
+
+		return false;
+	}
+
+	if (t1->chips[i].num_cores < WEAK_CHIP_THRESHOLD)
+	{
+		applog(LOG_WARNING, "%d: weak chip %d with %d active "
+		"cores (threshold = %d)", cid,
+		       chip_id, t1->chips[i].num_cores, WEAK_CHIP_THRESHOLD);
+		//T1_SetT1PLLClock(t1, WEAK_CHIP_SYS_CLK, chip_id);
+		//cmd_READ_REG(t1, chip_id);
+
+		return false;
+	}
+
+	/* Reenable this in case we have cycled through this function more than
+	 * once. */
+	t1->chips[i].disabled = false;
+	return true;
+}
+
+int dragonmint_get_voltage_stats(struct T1_chain *t1, dragonmint_reg_ctrl_t *s_reg_ctrl)
+{
+	int i = 0;
+	int cid = t1->chain_id;
+	s_reg_ctrl->highest_vol[cid] = s_reg_ctrl->stat_val[cid][0];
+	s_reg_ctrl->lowest_vol[cid] = s_reg_ctrl->stat_val[cid][0];
+	int total_vol = s_reg_ctrl->stat_val[cid][0];
+
+	if ((t1->num_active_chips < 1) || (t1 == NULL))
+		return -1;
+
+	for (i = 1; i < t1->num_active_chips; i++)
+	{
+		if (s_reg_ctrl->highest_vol[cid] < s_reg_ctrl->stat_val[cid][i])
+			s_reg_ctrl->highest_vol[cid] = s_reg_ctrl->stat_val[cid][i];
+
+		if (s_reg_ctrl->lowest_vol[cid] > s_reg_ctrl->stat_val[cid][i])
+			s_reg_ctrl->lowest_vol[cid] = s_reg_ctrl->stat_val[cid][i];
+
+		total_vol += s_reg_ctrl->stat_val[cid][i];
+	}
+
+	s_reg_ctrl->average_vol[cid] = total_vol / t1->num_active_chips;
+
+	return 0;
+}
+
+bool dragonmint_check_voltage(struct T1_chain *t1, int chip_id, dragonmint_reg_ctrl_t *s_reg_ctrl)
+{
+	uint32_t rd[3], rd_min = 0xFFFFFFFF, rd_max = 0, rd_v = 0;
+	int cid = t1->chain_id, i;
+	float tmp_v;
+
+	/* Oversample by reading voltage 3 times and choosing middle value */
+	for (i = 0; i < 3; i++) {
+		uint8_t reg[REG_LENGTH] = {0};
+
+		if (unlikely(!mcompat_cmd_read_register(cid, chip_id, reg, REG_LENGTH))) {
+			applog(LOG_NOTICE, "%d: Failed to read register for ""chip %d -> disabling",
+			       cid, chip_id);
+			t1->chips[chip_id - 1].num_cores = 0;
+			t1->chips[chip_id - 1].disabled = 1;
+			return false;
+		}
+		rd[i] = 0x000003ff & ((reg[7] << 8) | reg[8]);
+		if (rd[i] < rd_min)
+			rd_min = rd[i];
+		if (rd[i] > rd_max)
+			rd_max = rd[i];
+	}
+	rd_v = rd_min;
+	for (i = 0; i < 3; i++) {
+		if (rd[i] > rd_v && rd[i] < rd_max)
+			rd_v = rd[i];
+	}
+
+	/* update temp database */
+	tmp_v = (float)(rd_v * MUL_COEF) / 1024;
+	t1->chips[chip_id - 1].nVol = tmp_v * 1000;
+	s_reg_ctrl->stat_val[t1->chain_id][chip_id-1] = t1->chips[chip_id-1].nVol;
+	//applog(LOG_NOTICE, "[Read VOL %s:%d]rd_v = %d, tmp_v = %f",__FUNCTION__,__LINE__,rd_v,tmp_v);
+
+	return true;
+}
+
+hardware_version_e dragonmint_get_hwver(void)
+{
+	FILE* fd;
+	char buffer[8] = {0};
+	hardware_version_e version;
+
+	fd = fopen(DRAGONMINT_HARDWARE_VERSION_FILE, "r");
+	if (fd == NULL) {
+		applog(LOG_ERR, "Open hwver file failed, assuming hardware version G19 !");
+		return HARDWARE_VERSION_G19;
+	}
+
+	FREAD(buffer, 8, 1, fd);
+	fclose(fd);
+
+	if (strstr(buffer, "G9") != NULL) {
+		version = HARDWARE_VERSION_G9;
+		applog(LOG_INFO, "hardware version is G9");
+	}else if (strstr(buffer, "G19") != 0) {
+		version = HARDWARE_VERSION_G19;
+		applog(LOG_INFO, "hardware version is G19");
+	}else {
+		version = 0;
+		applog(LOG_ERR, "unknown hardware version !!!");
+	}
+
+	return version;
+}
+
+uint32_t dragonmint_get_chipnum(void)
+{
+	FILE* fd;
+	char buffer[8] = {0};
+
+	fd = fopen(DRAGONMINT_CHIP_NUM_FILE, "r");
+	if (fd == NULL) {
+		applog(LOG_ERR, "Failed to read chip number from %s, assuming chip number %d!", 
+			DRAGONMINT_CHIP_NUM_FILE, MAX_CHIP_NUM);
+		return MAX_CHIP_NUM;
+	}
+
+	FREAD(buffer, 8, 1, fd);
+	fclose(fd);
+
+	uint32_t chipnum = atoi(buffer);
+	if (chipnum > 0 && chipnum <= MAX_CHIP_NUM)
+		return chipnum;
+	else
+		return MAX_CHIP_NUM;
+}
+
+#if 0
+dragonmint_type_e dragonmint_get_miner_type(void)
+{
+	FILE* fd;
+	char buffer[64] = {0};
+	dragonmint_type_e miner_type;
+
+	fd = fopen(DRAGONMINT_MINER_TYPE_FILE, "r");
+	if (fd == NULL) {
+		applog(LOG_ERR, "Open type file failed, assuming miner type T1 !");
+		return DRAGONMINT_TYPE_T1;
+	}
+
+	FREAD(buffer, 8, 1, fd);
+	fclose(fd);
+
+	if (strstr(buffer, "T1") != NULL) {
+		miner_type = DRAGONMINT_TYPE_T1;
+		applog(LOG_INFO, "miner type is T1");
+	}else if (strstr(buffer, "T2") != NULL) {
+		miner_type = DRAGONMINT_TYPE_A6;
+		applog(LOG_INFO, "miner type is T2");
+	}else if (strstr(buffer, "T3") != NULL) {
+		miner_type = DRAGONMINT_TYPE_A7;
+		applog(LOG_INFO, "miner type is T3");
+	}else if (strstr(buffer, "T4") != NULL) {
+		miner_type = DRAGONMINT_TYPE_A8;
+		applog(LOG_INFO, "miner type is T4");
+	}else {
+		miner_type = 0;
+		applog(LOG_INFO, "unknown miner type !!!");
+	}
+
+	return miner_type;
+}
+#endif
+
+extern struct T1_chain *chain[MAX_CHAIN_NUM];
+void chain_all_exit(void)
+{
+	int i;
+	applog(LOG_NOTICE, "All chain power off and spi exit!");
+
+	for(i = 0; i < MAX_CHAIN_NUM; i++)
+	{
+		if (chain[i] == NULL)
+			continue;
+		free(chain[i]->chips);
+		mcompat_set_led(i, LED_ON);
+		mcompat_set_power_en(i, 0);
+		//asic_gpio_write(chain[i]->spi_ctx->led, 1);
+		//asic_gpio_write(chain[i]->spi_ctx->power_en, 0);
+		chain[i]->chips = NULL;
+		//chain[i]->spi_ctx = NULL;
+		free(chain[i]);
+	}
+}
+
+int dragonmint_chain_power_down(struct T1_chain *t1)
+{
+	mcompat_set_power_en(t1->chain_id, 0);
+	mcompat_set_start_en(t1->chain_id, 0);
+	mcompat_set_led(t1->chain_id, LED_OFF);
+	return 0;
+}
+
+extern int chain_flag[MAX_CHAIN_NUM];
+extern int chain_plug[MAX_CHAIN_NUM];
+void power_down_all_chain(void)
+{
+	int i;
+
+	for(i = 0; i < MAX_CHAIN_NUM; i++)
+	{
+		if (chain_flag[i] != 1){
+			continue;
+		}
+		dragonmint_chain_power_down(chain[i]);
+	}
+}
+
+void dragonmint_miner_init_retry(void)
+{
+	FILE* fd;
+	int retryCnt = 0;
+	int i;
+	bool retryFlag = false;
+
+	for(i = 0; i < MAX_CHAIN_NUM; i++) {
+		if (chain_plug[i] != 1 || encore_flag[i] == 0){
+			continue;
+		}
+
+		retryFlag = true;
+
+		char fileName[128] = {0};
+		sprintf(fileName, "%s%d.log", LOG_FILE_ENCORE_PREFIX, i);
+		if ((access(fileName, F_OK)) != -1) {
+			applog(LOG_ERR, "Miner encore retry file already exists!");
+			fd = fopen(fileName, "r+");
+			if (fd == NULL){
+				applog(LOG_ERR, "Open miner encore retry file failed!");
+				return;
+			}
+			rewind(fd);
+			FSCANF(fd, "%d", &retryCnt);
+			applog(LOG_INFO, "Before add Miner encore retry count is %d!", retryCnt);
+
+			if (retryCnt >= DRAGONMINT_MINER_ENCORE_RETRY_COUNT){
+				fclose(fd);
+				return;
+			}
+			rewind(fd);
+
+			++retryCnt;
+			applog(LOG_INFO, "After add Miner encore retry count is %d!", retryCnt);
+			fprintf(fd, "%d", retryCnt);
+			applog(LOG_INFO, "Miner encore retry count is %d!", retryCnt);
+			fclose(fd);
+		} else {
+			applog(LOG_ERR, "Miner encore retry file does not exist!");
+			retryCnt = 1;
+			fd = fopen(fileName, "w+");
+			if (fd == NULL){
+				applog(LOG_ERR, "Create miner encore retry file failed!");
+				return;
+			}
+			rewind(fd);
+			fprintf(fd, "%d", retryCnt);
+			applog(LOG_INFO, "Miner encore retry count is %d!", retryCnt);
+			fclose(fd);
+		}
+	}
+
+	if (retryFlag)
+	{
+		power_down_all_chain();
+		exit(1);
+	}
+}
+
+void write_miner_ageing_status(uint32_t statusCode)
+{
+	FILE* fd;
+
+	fd = fopen(MINER_AGEING_STATUS_FILE, "w+");
+	if (fd == NULL) {
+		applog(LOG_ERR, "Create miner ageing status file failed!");
+		return;
+	}
+	rewind(fd);
+	fprintf(fd, "%d", statusCode);
+	applog(LOG_INFO, "Miner ageing status is %d!", statusCode);
+	fclose(fd);
+
+	return;
+}
+
+bool t1_set_pll(struct T1_chain *t1, int chip_id, int start_pll, int target_pll)
+{
+	int i;
+	uint8_t reg[REG_LENGTH] = {0};
+
+	if(target_pll > start_pll)
+	{
+		// increase pll step by step
+		for(i = start_pll; i <= target_pll; i++)
+		{
+			memcpy(reg, default_reg[i], REG_LENGTH);
+			if (!T1_SetT1PLLClock(t1, i, chip_id))
+			{
+				mcompat_chain_power_down(t1->chain_id);
+				chain_flag[t1->chain_id] = 0;
+				applog(LOG_WARNING, "set default PLL fail");
+				write_miner_ageing_status(AGEING_CONFIG_PLL_FAILED);
+				return false;
+			}
+			// update temperature for all chains once 2 seconds
+			dm_tempctrl_update_temp(-1);
+
+			applog(LOG_NOTICE, "T1 %d set default %d PLL success", t1->chain_id, i);
+		}
+	}
+	else if (target_pll < start_pll)
+	{
+		// decrease pll step by step
+		for(i = start_pll; i >= target_pll; i--)
+		{
+			memcpy(reg, default_reg[i], REG_LENGTH);
+			if (!T1_SetT1PLLClock(t1, i, chip_id))
+			{
+				mcompat_chain_power_down(t1->chain_id);
+				chain_flag[t1->chain_id] = 0;
+				applog(LOG_WARNING, "set default PLL fail");
+				write_miner_ageing_status(AGEING_CONFIG_PLL_FAILED);
+				return false;
+			}
+			// update temperature for all chains once 2 seconds
+			dm_tempctrl_update_temp(-1);
+
+			applog(LOG_NOTICE, "T1 %d set default %d PLL success", t1->chain_id, i);
+		}
+	}
+
+	return true;
+}
+
+void dragonmint_miner_get_encore_flag(int chain_id)
+{
+	FILE* fd;
+	int retryCnt;
+	char fileName[128] = {0};
+
+	sprintf(fileName, "%s%d.log", LOG_FILE_ENCORE_PREFIX, chain_id);
+	if ((access(fileName, F_OK)) != -1) {
+		applog(LOG_ERR, "Miner init encore retry file already exists!");
+		fd = fopen(fileName, "r+");
+		if (fd == NULL) {
+			applog(LOG_ERR, "Open miner init encore retry file failed!");
+			return;
+		}
+		rewind(fd);
+		FSCANF(fd, "%d", &retryCnt);
+		applog(LOG_INFO, "Miner init encore retry count is %d!", retryCnt);
+		if (retryCnt == 1){
+			chain_encore_flag[chain_id] = 1;
+		}
+
+		if (retryCnt == 2){
+			chain_encore_flag[chain_id] = 2;
+		}
+
+		if (retryCnt >= 3){
+			chain_encore_flag[chain_id] = 3;
+		}
+		fclose(fd);
+	}
+	return;
+}
+
