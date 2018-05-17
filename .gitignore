@@ -78,3 +78,7 @@ lib/warn-on-use.h
 mkinstalldirs
 
 *.swp
+
+.project
+.cproject
+.settings/
