@@ -13,50 +13,61 @@
 #define MAX_CHAIN_NUM						(3)
 #define MAX_CORE_NUM						(32)
 
-#define MAX_CORES							(MAX_CHIP_NUM * MAX_CORE_NUM)
+#define MAX_CORES						(MAX_CHIP_NUM * MAX_CORE_NUM)
 #define MAX_CMD_LENGTH						(JOB_LENGTH + MAX_CHIP_NUM * 2 * 2)
 
-#define CMD_TYPE_T1							(0x0)
+#define CMD_TYPE_T1						(0x0)
 
-#define JOB_LENGTH							(162)
-#define NONCE_LEN							(6)
+#define JOB_LENGTH						(162)
+#define NONCE_LEN						(6)
 
-#define ADDR_BROADCAST						(0x0)
+#define T1_PLL_LV_NUM                  	(324)
+#define T1_PLL_SETSPI					(310)
+#define T1_PLL_SETVID					(1000)
+
+#define T1_SPI_SPEED_DEF				SPI_SPEED_390K
 
 #define STARTUP_VID						(0)
-#define DEFAULT_PLL						(1344)
+#define DEFAULT_PLL						(1332)
 #define MIN_PLL							(1200)
 #define MAX_PLL							(1392)
 
-#define STARTUP_VOLT						(480)
 #define DEFAULT_VOLT						(404)
-#define TUNE_VOLT_START						(410)
-#define TUNE_VOLT_MIN						(390)
-#define CHIP_VOLT_MAX						(425)
-#define CHIP_VOLT_MIN						(390)
+#define TUNE_VOLT_START_EFF					(410)
+#define TUNE_VOLT_START_BAL					(415)
+#define TUNE_VOLT_START_PER					(420)
+#define TUNE_VOLT_START_FAC					(420)
+#define TUNE_VOLT_STOP						(390)
+#define CHIP_VOLT_MAX						(445)
+#define CHIP_VOLT_MIN						(380)
+
+#define CHAIN_DEAD_TIME						(120)			// s
+#define I2C_WATCHDOG_CYCLE					(5000)			// ms
 
 #define USE_BISTMASK
+//#define USE_AUTONONCE
+//#define USE_AUTOCMD0A
 
 #define WEAK_CHIP_THRESHOLD 5
 #define BROKEN_CHIP_THRESHOLD 5
 
-#define DRAGONMINT_MINER_TYPE_FILE			"/tmp/type"
-#define DRAGONMINT_HARDWARE_VERSION_FILE	"/tmp/hwver"
-#define DRAGONMINT_CHIP_NUM_FILE			"/tmp/chip_nums"
-#define DRAGONMINT_MINER_RETRY_FILE			"/tmp/retryCnt"
-#define DRAGONMINT_CHAIN_ABNORMAL_FILE		"/tmp/chainretryCnt"
-#define MINER_AGEING_STATUS_FILE			"/tmp/ageingStatus"
-#define LOG_FILE_ENCORE_PREFIX				"/tmp/encore_flag_chain"
-#define DRAGONMINT_MINER_RETRY_COUNT		(2)
-#define DRAGONMINT_CHAIN_ABNORMAL_RETRY_CNT	(3)
-#define DRAGONMINT_MINER_ENCORE_RETRY_COUNT	(3)
+#define DRAGONMINT_MINER_TYPE_FILE				"/tmp/type"
+#define DRAGONMINT_HARDWARE_VERSION_FILE			"/tmp/hwver"
+#define DRAGONMINT_CHIP_NUM_FILE				"/tmp/chip_nums"
+#define DRAGONMINT_MINER_RETRY_FILE				"/tmp/retryCnt"
+#define DRAGONMINT_CHAIN_ABNORMAL_FILE				"/tmp/chainretryCnt"
+#define MINER_AGEING_STATUS_FILE				"/tmp/ageingStatus"
+#define LOG_FILE_ENCORE_PREFIX					"/tmp/encore_flag_chain"
+#define DRAGONMINT_MINER_RETRY_COUNT				(2)
+#define DRAGONMINT_CHAIN_ABNORMAL_RETRY_CNT			(3)
+#define DRAGONMINT_MINER_ENCORE_RETRY_COUNT			(3)
 
 #define T1_PLL(prediv,fbdiv,postdiv) ((prediv<<(89-64))|fbdiv<<(80-64)|0b010<<(77-64)|postdiv<<(70-64))
 
-#define T1_PLL_MIN						(0)		// 120 MHz
-#define T1_PLL_TUNE_MIN						(108)	// 1200 MHz
-#define T1_PLL_TUNE_MAX						(141)	// 1596 MHz
-#define T1_PLL_MAX						(141)	// 1596 MHz
+#define T1_PLL_MIN						(0)	// 120 MHz
+#define T1_PLL_TUNE_MIN						(290)	// 1200 MHz
+#define T1_PLL_TUNE_MAX						(323)	// 1596 MHz
+#define T1_PLL_MAX						(323)	// 1596 MHz
 
 #define T1_PLL_TUNE_RANGE					(T1_PLL_TUNE_MAX - T1_PLL_TUNE_MIN + 1)
 
@@ -66,16 +77,13 @@
 
 #define T1_VID_TUNE_RANGE					(T1_VID_MAX - T1_VID_MIN + 1)
 
-#define T1_CYCLES_CHAIN						(1000)
-#define T1_CYCLES_CHIP						(100)
+#define T1_CYCLES_CHAIN						(666)
 
 typedef enum {
 	HARDWARE_VERSION_NONE = 0x00,
 	HARDWARE_VERSION_G9 = 0x09,
 	HARDWARE_VERSION_G19 = 0x13,
 } hardware_version_e;
-
-const uint8_t default_reg[142][REG_LENGTH];
 
 typedef enum {
 	AGEING_BIST_START_FAILED = 1,
@@ -117,6 +125,7 @@ struct T1_chip {
 	/* stats */
 	int hw_errors;
 	int stales;
+	int dupes;
 	int nonces_found;
 	int nonce_ranges_done;
 
@@ -131,15 +140,7 @@ struct T1_chip {
 	int temp;
 	int nVol;
 
-	struct timeval cycle_start;
-
-	int tunedir; // Tune direction, +/- 1
-
-	int pll;
-	int cycles;
-	double product; // Hashrate product of cycles / time
-	bool pllOptimal; // We've stopped tuning frequency
-
+	uint32_t last_nonce;
 };
 
 struct T1_chain {
@@ -166,28 +167,31 @@ struct T1_chain {
 	int cycles; /* Cycles used for iVid tuning */
 	int hw_errors;
 
-	time_t health_start;
-
 	int pll; /* Current chain speed */
 	int base_pll; /* Initial chain speed */
-	int optimalPll; /* Pll after last tune */
 
 	int iVid; /* Current actual iVid */
 	int base_iVid; /* Initial iVid */
 	int optimalVid; /* Vid after last tune */
 	int optimal_vol; /* Optimal voltage found after VID tuning */
 
-	double product; // Hashrate product of cycles / time
 	double vidproduct[T1_VID_TUNE_RANGE]; // Hashrate product vs vid level
 	double vidhwerr[T1_VID_TUNE_RANGE]; // hwerr vs vid level
+	/* Double may give more precision than int since it's an average voltage */
+	double vidvol[T1_VID_TUNE_RANGE]; // What the voltage is per vid level
+
 	double pllproduct[T1_PLL_TUNE_RANGE]; // Hashrate product vs pll level
 	double pllhwerr[T1_PLL_TUNE_RANGE]; // hwerr vs pll level
 	int pllvid[T1_PLL_TUNE_RANGE]; // Associated VID per pll
 
+	cgtimer_t cgt_pll; // Last time we set pll
+
 	bool VidOptimal; // We've stopped tuning voltage
 	bool pllOptimal; // We've stopped tuning frequency
-	bool voltagebalanced; // We've balanced voltage b/w chips
 	bool sampling; // Results are valid for tuning
+
+	time_t throttled; // Currently throttled time for heat
+	time_t lastshare;
 
 	cgtimer_t cgt; /* Main work loop reentrant timer */
 };
@@ -235,74 +239,19 @@ uint32_t dragonmint_get_chipnum(void);
 
 void chain_all_exit(void);
 void power_down_all_chain(void);
-void dragonmint_miner_init_retry(void);
+void dragonmint_miner_encore_save(void);
 void write_miner_ageing_status(uint32_t statusCode);
 int dragonmint_get_voltage_stats(struct T1_chain *t1, dragonmint_reg_ctrl_t *s_reg_ctrl);
 
-extern void exit_T1_chain(struct T1_chain *t1);
-
 extern void dragonmint_miner_get_encore_flag(int chain_id);
-bool t1_set_pll(struct T1_chain *t1, int chip_id, int start_pll, int target_pll);
+bool t1_set_pll(struct T1_chain *t1, int chip_id, int target_pll);
+void t1_i2c_feed_watchdog(bool forced);
 
 bool T1_SetT1PLLClock(struct T1_chain *t1,int pllClkIdx, int chip_id);
 int T1_ConfigT1PLLClock(uint32_t optPll);
 
-extern const struct PLL_Clock PLL_Clk_12Mhz[142];
-
-#define NUMARGS(...)  ((int)(sizeof((int[]){(int)__VA_ARGS__})/sizeof(int)))
-
-#define FSCANF(STREAM, FORMAT, ...) \
-	do { \
-		if (unlikely(fscanf((STREAM), (FORMAT), __VA_ARGS__) != NUMARGS(__VA_ARGS__))) { \
-			applog(LOG_ERR, "Failed to fscanf %d args from %s %s line %d", \
-			       NUMARGS(__VA_ARGS__), __FILE__, __func__, __LINE__); \
-		} \
-	} while (0)
-
-#define FREAD(PTR, SIZE, NMEMB, STREAM) \
-       do { \
-	       if (unlikely(fread((PTR), (SIZE), (NMEMB), (STREAM)) != NMEMB)) \
-		       applog(LOG_ERR, "Failed to fread size %d nmemb %d from %s %s line %d", \
-		       (SIZE), (NMEMB), __FILE__, __func__, __LINE__); \
-       } while (0)
-
-#define FWRITE(PTR, SIZE, NMEMB, STREAM) \
-       do { \
-	       if (unlikely(fwrite((PTR), (SIZE), (NMEMB), (STREAM)) != NMEMB)) \
-		       applog(LOG_ERR, "Failed to fwrite size %d nmemb %d from %s %s line %d", \
-		       (SIZE), (NMEMB), __FILE__, __func__, __LINE__); \
-       } while (0)
-
-
-#define WRITE(FILDES, BUF, NBYTE) \
-	do { \
-		int ret = write((FILDES), (BUF), (NBYTE)); \
-		if (unlikely(ret != (int)(NBYTE))) { \
-			if (ret == -1) { \
-				applog(LOG_ERR, "Failed to write size %d from %s %s line %d with errno %d:%s", \
-				       (NBYTE), __FILE__, __func__, __LINE__, errno, strerror(errno)); \
-			} else { \
-				applog(LOG_WARNING, "Failed to write size %d from %s %s line %d", \
-				       (NBYTE),  __FILE__, __func__, __LINE__); \
-			} \
-		} \
-	} while (0)
-
-
-#define READ(FILDES, BUF, NBYTE) \
-	do { \
-		int ret = read((FILDES), (BUF), (NBYTE)); \
-		if (unlikely(ret != (int)(NBYTE))) { \
-			if (ret == -1) { \
-				applog(LOG_ERR, "Failed to read size %d from %s %s line %d with errno %d:%s", \
-				       (NBYTE), __FILE__, __func__, __LINE__, errno, strerror(errno)); \
-			} else { \
-				applog(LOG_WARNING, "Failed to read size %d from %s %s line %d", \
-				       (NBYTE),  __FILE__, __func__, __LINE__); \
-			} \
-		} \
-	} while (0)
-
+extern const struct PLL_Clock PLL_Clk_12Mhz[T1_PLL_LV_NUM];
+extern const uint8_t default_reg[T1_PLL_LV_NUM][REG_LENGTH];
 
 #endif
 

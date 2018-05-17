@@ -22,6 +22,61 @@
 #include <linux/types.h>
 
 
+#define NUMARGS(...)  ((int)(sizeof((int[]){(int)__VA_ARGS__})/sizeof(int)))
+
+#define FSCANF(STREAM, FORMAT, ...) \
+	do { \
+		if (unlikely(fscanf((STREAM), (FORMAT), __VA_ARGS__) != NUMARGS(__VA_ARGS__))) { \
+			applog(LOG_ERR, "Failed to fscanf %d args from %s %s line %d", \
+			       NUMARGS(__VA_ARGS__), __FILE__, __func__, __LINE__); \
+		} \
+	} while (0)
+
+#define FREAD(PTR, SIZE, NMEMB, STREAM) \
+       do { \
+	       if (unlikely(fread((PTR), (SIZE), (NMEMB), (STREAM)) != NMEMB)) \
+		       applog(LOG_ERR, "Failed to fread size %d nmemb %d from %s %s line %d", \
+		       (SIZE), (NMEMB), __FILE__, __func__, __LINE__); \
+       } while (0)
+
+#define FWRITE(PTR, SIZE, NMEMB, STREAM) \
+       do { \
+	       if (unlikely(fwrite((PTR), (SIZE), (NMEMB), (STREAM)) != NMEMB)) \
+		       applog(LOG_ERR, "Failed to fwrite size %d nmemb %d from %s %s line %d", \
+		       (SIZE), (NMEMB), __FILE__, __func__, __LINE__); \
+       } while (0)
+
+
+#define WRITE(FILDES, BUF, NBYTE) \
+	do { \
+		int ret = write((FILDES), (BUF), (NBYTE)); \
+		if (unlikely(ret != (int)(NBYTE))) { \
+			if (ret == -1) { \
+				applog(LOG_ERR, "Failed to write size %d from %s %s line %d with errno %d:%s", \
+				       (NBYTE), __FILE__, __func__, __LINE__, errno, strerror(errno)); \
+			} else { \
+				applog(LOG_WARNING, "Failed to write size %d from %s %s line %d", \
+				       (NBYTE),  __FILE__, __func__, __LINE__); \
+			} \
+		} \
+	} while (0)
+
+
+#define READ(FILDES, BUF, NBYTE) \
+	do { \
+		int ret = read((FILDES), (BUF), (NBYTE)); \
+		if (unlikely(ret != (int)(NBYTE))) { \
+			if (ret == -1) { \
+				applog(LOG_ERR, "Failed to read size %d from %s %s line %d with errno %d:%s", \
+				       (NBYTE), __FILE__, __func__, __LINE__, errno, strerror(errno)); \
+			} else { \
+				applog(LOG_WARNING, "Failed to read size %d from %s %s line %d", \
+				       (NBYTE),  __FILE__, __func__, __LINE__); \
+			} \
+		} \
+	} while (0)
+
+
 /* MCOMPAT_CHAIN */
 
 typedef struct MCOMPAT_CHAIN_TAG{
@@ -207,7 +262,7 @@ typedef struct _c_temp
 
 extern int  mcompat_temp_to_centigrade(int temp);
 extern bool mcompat_get_chain_temp(unsigned char chain_id, c_temp *chain_tmp);
-extern void mcompat_get_chip_temp(int chain_id, int chip_num, int *chip_temp);
+extern void mcompat_get_chip_temp(int chain_id, int *chip_temp);
 
 /* MCOMPAT_WATCHDOG */
 
@@ -239,13 +294,14 @@ void mcompat_watchdog_close(void);
 #define MCOMPAT_LIB_MINER_TYPE_D12              (6)
 #define MCOMPAT_LIB_MINER_TYPE_ERR              (-1)
 
-#define MCOMPAT_LIB_VID_VID_TYPE                (0)
-#define MCOMPAT_LIB_VID_GPIO_I2C_TYPE           (1)
+#define MCOMPAT_LIB_VID_UNKNOWN                 (-1)
+#define MCOMPAT_LIB_VID_I2C_TYPE                (0)
 #define MCOMPAT_LIB_VID_UART_TYPE               (2)
-#define MCOMPAT_LIB_VID_I2C_TYPE                (3)
-#define MCOMPAT_LIB_VID_ERR_TYPE                (-1)
+#define MCOMPAT_LIB_VID_VID_TYPE                (3)
 
-#define REG_LENGTH      12
+#define REG_LENGTH      (12)
+#define VID_MAX			(31)
+#define VID_MIN			(0)
 
 
 int mcompat_get_shell_cmd_rst(char *cmd, char *result, int size);
@@ -268,9 +324,11 @@ void mcompat_configure_tvsensor(int chain_id, int chip_id, bool is_tsensor);
 
 void  mcompat_cfg_tsadc_divider(int chain_id,unsigned int pll_clk);
 
-void mcompat_get_chip_volt(int chain_id, int chip_num, int *chip_volt);
+void mcompat_get_chip_volt(int chain_id, int *chip_volt);
 
-int mcompat_find_chain_vid(int chain_id, int chip_num, int vid_start, int volt_target);
+int mcompat_find_chain_vid(int chain_id, int chip_num, int vid_start, double volt_target);
+
+double mcompat_get_average_volt(int *volt, int size);
 
 
 /* MCOMPAT_DRV */
@@ -466,6 +524,7 @@ extern int g_platform;
 extern int g_miner_type;
 extern int g_chain_num;
 extern int g_chip_num;
+extern int g_vid_type;
 
 
 /* ZYNQ_GPIO */
@@ -544,6 +603,11 @@ void hub_hardware_deinit(void);
 #define I2C_SLAVE_ADDR      0x01
 
 bool hub_set_vid(uint8_t chan_id, int vol);
+
+bool set_timeout_on_i2c(int time);
+
+bool mcompat_i2c_feed_watchdog();
+
 
 
 /* DRV_HUB */
@@ -1153,6 +1217,10 @@ extern int do_spi_cmd(uint8_t spi_id, uint8_t* tx_buf8, uint8_t* rx_buf8, uint32
 
 int hub_spi_init(uint8_t spi_id, uint8_t chip_num);
 
+void hub_spi_reset(uint8_t spi_id);
+
+void hub_spi_clean_chain(uint32_t spi_id);
+
 void hub_set_spi_speed(uint8_t spi_id, int select);
 
 void hub_set_power_en(uint8_t chain_id, int value);
@@ -1164,7 +1232,7 @@ void hub_set_reset(uint8_t chain_id, int value);
 void hub_set_led(uint8_t chain_id, int mode);
 
 bool hub_set_vid(uint8_t chain_id, int vid);
-void hub_set_vid_vid(uint8_t chain_id, int vid);
+
 void hub_set_vid_uart_select(uint8_t spi_id);
 
 void hub_set_pwm(uint8_t fan_id, int frequency, int duty);

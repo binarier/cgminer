@@ -1,9 +1,11 @@
-/******************************************************************************
- * Name:		 dm_fan_ctrl.h
- * Author:	   Duan Hao
- * Create:	   20180311
- * Description:  fan control
- ******************************************************************************/
+/*
+ * Copyright 2018 Duan Hao
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation; either version 3 of the License, or (at your option)
+ * any later version.  See COPYING for more details.
+ */
 
 #ifndef _DM_FAN_CTRL_H_
 #define _DM_FAN_CTRL_H_
@@ -25,6 +27,7 @@ typedef struct _c_fan_cfg
 {
 	char fan_mode;						// fan mode: auto / manual
 	char fan_speed;						// fan speed (percent)
+	char fan_speed_target;				// fan speed target (percent)
 	char fan_speed_preheat;				// preheat fan speed (percent)
 	char fan_ctrl_cycle;				// time interval between fan controls (s)
 	char tmp_chk_span;					// time span of temperature rising checks (s)

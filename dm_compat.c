@@ -8,7 +8,6 @@
  */
 
 #include "dm_compat.h"
-#include "dragonmint_t1.h"
 
 MCOMPAT_CHAIN_T s_chain_ops;
 MCOMPAT_CHAIN_T* s_chain_ops_p = &s_chain_ops;
@@ -485,37 +484,10 @@ static void mcompat_deal_temp(unsigned char spi_id, mcompat_fan_temp_s *fan_temp
 
 void mcompat_fan_speed_set(unsigned char fan_id, int speed)
 {
-	int type = 0;
-	int duty = 0;
-
-	type = misc_get_vid_type();
-	switch(type)
-	{
-		case MCOMPAT_LIB_VID_VID_TYPE:
-		{
-			duty = 100-speed;
-			break;
-		}
-
-		case MCOMPAT_LIB_VID_I2C_TYPE:
-		case MCOMPAT_LIB_VID_UART_TYPE:
-		{
-			duty = speed;
-			break;
-		}
-
-		case MCOMPAT_LIB_VID_GPIO_I2C_TYPE:
-		{
-			applog(LOG_ERR, "%s,%d:no impl type:MCOMPAT_LIB_VID_GPIO_I2C_TYPE.", __FILE__, __LINE__);
-			break;
-		}
-
-		default:
-		{
-			applog(LOG_ERR, "%s,%d:err vid type:%d.", __FILE__, __LINE__, type);
-			break;
-		}
-	}
+	// Using different fan duty while miner is T1 and vid type is VID
+	bool fan_pol = (MCOMPAT_LIB_MINER_TYPE_T1 == g_miner_type) 
+					&& (MCOMPAT_LIB_VID_VID_TYPE == g_vid_type);
+	int duty = fan_pol ? 100 - speed : speed;
 
 	mcompat_set_pwm(fan_id, ASIC_MCOMPAT_FAN_PWM_FREQ_TARGET, duty);
 	mcompat_set_pwm(fan_id+1, ASIC_MCOMPAT_FAN_PWM_FREQ_TARGET, duty);
@@ -800,10 +772,10 @@ bool mcompat_set_vid_by_step(unsigned char chain_id, int start_vid, int target_v
 {
 	int i;
 
-	if (target_vid > T1_VID_MAX)
-		target_vid = T1_VID_MAX;
-	else if( target_vid < T1_VID_MIN)
-		target_vid = T1_VID_MIN;
+	if (target_vid > VID_MAX)
+		target_vid = VID_MAX;
+	else if( target_vid < VID_MIN)
+		target_vid = VID_MIN;
 
 	if (target_vid > start_vid) {
 		// increase vid step by step
@@ -946,44 +918,45 @@ int mcompat_temp_to_centigrade(int temp)
 bool mcompat_get_chain_temp(unsigned char chain_id, c_temp *chain_tmp)
 {
 	uint32_t reg_val;
-	//uint32_t tmp_val0;
+	uint32_t tmp_val0;
 	uint32_t tmp_val1;
-	//uint32_t tmp_val2;
+	uint32_t tmp_val2;
 	int timeout = 1000;
 
 	// enable auto 0a
 	enable_auto_cmd0a(chain_id, 100, 33, 24, 0, 0);
-	do
-	{
+	do {
 		reg_val = Xil_SPI_In32(SPI_BASEADDR_GAP * chain_id + AUTO_CMD0A_REG4_ADDR);
 		timeout--;
 		cgsleep_ms(1);  // usleep(1);
 	} while(timeout && !((reg_val >> 24) & 0x1));
-	if(!timeout)
+	if (!timeout) {
+		disable_auto_cmd0a(chain_id, 100, 33, 24, 0, 0);
 		return false;
+	}
 
-	// temp_lo: use mid-value
+	// temp_lo:
 	reg_val = Xil_SPI_In32(SPI_BASEADDR_GAP * chain_id + AUTO_CMD0A_REG2_ADDR);
-//	applog(LOG_DEBUG, "REG2: %d, %d, %d", reg_val & 0x3ff, (reg_val >> 10) & 0x3ff, (reg_val >> 20) & 0x3ff);
-//	tmp_val0 = mcompat_temp_to_centigrade(reg_val & 0x3ff);
+	tmp_val0 = mcompat_temp_to_centigrade(reg_val & 0x3ff);
 	tmp_val1 = mcompat_temp_to_centigrade((reg_val >> 10) & 0x3ff);
-//	tmp_val2 = mcompat_temp_to_centigrade((reg_val >> 20) & 0x3ff);
-//	chain_tmp->tmp_lo = (tmp_val0 + tmp_val1 + tmp_val2) / 3;
-	chain_tmp->tmp_lo = tmp_val1;
+	tmp_val2 = mcompat_temp_to_centigrade((reg_val >> 20) & 0x3ff);
+//	applog(LOG_DEBUG, "REG2: %d, %d, %d", tmp_val0, tmp_val1, tmp_val2);
+	chain_tmp->tmp_lo = (tmp_val0 + tmp_val1 + tmp_val2) / 3;
+//	chain_tmp->tmp_lo = tmp_val1;
 
-	// temp_hi: use mid-value
+	// temp_hi:
 	reg_val = Xil_SPI_In32(SPI_BASEADDR_GAP * chain_id + AUTO_CMD0A_REG3_ADDR);
-//	applog(LOG_DEBUG, "REG3: %d, %d, %d", reg_val & 0x3ff, (reg_val >> 10) & 0x3ff, (reg_val >> 20) & 0x3ff);
-//	tmp_val0 = mcompat_temp_to_centigrade(reg_val & 0x3ff);
+	tmp_val0 = mcompat_temp_to_centigrade(reg_val & 0x3ff);
 	tmp_val1 = mcompat_temp_to_centigrade((reg_val >> 10) & 0x3ff);
-//	tmp_val2 = mcompat_temp_to_centigrade((reg_val >> 20) & 0x3ff);
-//	chain_tmp->tmp_hi = (tmp_val0 + tmp_val1 + tmp_val2) / 3;
-	chain_tmp->tmp_hi = tmp_val1;
+	tmp_val2 = mcompat_temp_to_centigrade((reg_val >> 20) & 0x3ff);
+//	applog(LOG_DEBUG, "REG3: %d, %d, %d", tmp_val0, tmp_val1, tmp_val2);
+	chain_tmp->tmp_hi = (tmp_val0 + tmp_val1 + tmp_val2) / 3;
+//	chain_tmp->tmp_hi = tmp_val1;
 
-	// temp_avg: use mid-value
+	// temp_avg:
 	reg_val = Xil_SPI_In32(SPI_BASEADDR_GAP * chain_id + AUTO_CMD0A_REG4_ADDR);
-//	applog(LOG_DEBUG, "REG4: %d / %d", 2 * reg_val & 0xffff, g_chip_num);
 	tmp_val1 = mcompat_temp_to_centigrade(2 * (reg_val & 0xffff) / g_chip_num);
+//	applog(LOG_DEBUG, "REG4: %d / %d", tmp_val1, g_chip_num);
 	chain_tmp->tmp_avg = tmp_val1;
 
 	// disable auto 0a
@@ -992,25 +965,19 @@ bool mcompat_get_chain_temp(unsigned char chain_id, c_temp *chain_tmp)
 	return true;
 }
 
-void mcompat_get_chip_temp(int chain_id, int chip_num, int *chip_temp)
+void mcompat_get_chip_temp(int chain_id, int *chip_temp)
 {
 	int chip_id;
 	unsigned char reg[REG_LENGTH] = {0};
 
-	for (chip_id = 1; chip_id <= chip_num; chip_id++)
-	{
-		if(!mcompat_cmd_read_register(chain_id, chip_id, reg, REG_LENGTH))
-		{
+	for (chip_id = 1; chip_id <= g_chip_num; chip_id++) {
+		if (!mcompat_cmd_read_register(chain_id, chip_id, reg, REG_LENGTH)) {
 			applog(LOG_ERR, "failed to read temperature for chain%d chip%d", 
 				chain_id, chip_id);
 			chip_temp[chip_id - 1] = mcompat_temp_to_centigrade(0);
-			continue;
-		}
-		else
-		{
+			break;
+		} else
 			chip_temp[chip_id - 1] = mcompat_temp_to_centigrade(0x000003ff & ((reg[7] << 8) | reg[8]));
-			cgsleep_ms(2);
-		}
 	}
 }
 
@@ -1307,55 +1274,7 @@ int misc_get_vid_type(void)
 	val_b9 = zynq_gpio_read(MCOMPAT_CONFIG_B9_GPIO);
 	val_a10 = zynq_gpio_read(MCOMPAT_CONFIG_A10_GPIO);
 
-	val = val_a10 << 1 | val_b9;
-
-	#if 1
-	applog(LOG_INFO, "b9 pin:%d,a10 pin:%d", MCOMPAT_CONFIG_B9_GPIO, MCOMPAT_CONFIG_A10_GPIO);
-	applog(LOG_INFO, "b9:%d,a10:%d,val:0x%08x", val_b9, val_a10, val);
-	#endif
-	switch(val)
-	{
-		/* xhn */
-		case 0x00000003:
-		{
-			type = MCOMPAT_LIB_VID_VID_TYPE;
-			applog(LOG_INFO, "cow vid vid");
-			break;
-		}
-
-		/* zle*/
-		case 0x00000002:
-		{
-			type = MCOMPAT_LIB_VID_UART_TYPE;
-			applog(LOG_INFO, "zl uart vid");
-			break;
-		}
-
-		/* hnd */
-		case 0x00000000:
-		{
-			type = MCOMPAT_LIB_VID_I2C_TYPE;
-			applog(LOG_INFO, "hnd iic vid");
-			break;
-		}
-
-		/* unused */
-		case 0x00000001:
-		default:
-		{
-			type = MCOMPAT_LIB_VID_ERR_TYPE;
-			applog(LOG_ERR, "err vid type:b9:%d,a10:%d,val:0x%08x", val_b9, val_a10, val);
-			break;
-		}
-	}
-
-	#if 0
-	type = MCOMPAT_LIB_VID_UART_TYPE;
-	type = MCOMPAT_LIB_VID_I2C_TYPE;
-	#endif
-
-	zynq_gpio_exit(MCOMPAT_CONFIG_B9_GPIO);
-	zynq_gpio_exit(MCOMPAT_CONFIG_A10_GPIO);
+	type = val_a10 << 1 | val_b9;
 
 	return type;
 }
@@ -1402,23 +1321,19 @@ void misc_system(const char *cmd, char *rst_buf, int buf_size)
 	}
 }
 
-void mcompat_get_chip_volt(int chain_id, int chip_num, int *chip_volt)
+void mcompat_get_chip_volt(int chain_id, int *chip_volt)
 {
 	int chip_id;
 	unsigned char reg[REG_LENGTH] = {0};
 	unsigned int volt = 0;
 
-	for (chip_id = 1; chip_id <= chip_num; chip_id++)
-	{
-		if(!mcompat_cmd_read_register(chain_id, chip_id, reg, REG_LENGTH))
-		{
+	for (chip_id = 1; chip_id <= g_chip_num; chip_id++) {
+		if(!mcompat_cmd_read_register(chain_id, chip_id, reg, REG_LENGTH)) {
 			applog(LOG_ERR, "failed to read voltage for chain%d chip%d", 
 				chain_id, chip_id);
 			chip_volt[chip_id - 1] = 0;
-			continue;
-		}
-		else
-		{
+			break;
+		} else {
 			cgsleep_ms(2);
 			volt = 0x000003ff & ((reg[7] << 8) | reg[8]);
 			chip_volt[chip_id - 1] = (volt * MUL_COEF) >> 10;
@@ -1530,86 +1445,130 @@ void  mcompat_cfg_tsadc_divider(int chain_id,unsigned int pll_clk)
 	}
 }
 
-static double get_average(int *data, int size)
+double mcompat_get_average_volt(int *volt, int size)
 {
 	int i;
 	int count = 0;
-	int total = 0;
+	int total = 0, max = 0, min = 1000;
 
-	for (i = 0; i < size; i++)
-	{
-		if (data[i] > 0)
-		{
-			total += data[i];
+	for (i = 0; i < size; i++) {
+		if (volt[i] > 0) {
+			total += volt[i];
+			max = MAX(max, volt[i]);
+			min = MIN(min, volt[i]);
 			count++;
-		}	    
+		}
 	}
 
-	return (double) total / count;
+	if (count > 2)
+		return (double) (total - max - min) / (count - 2);
+	else
+		return 0;
 }
 
-#define VOLT_STEP       (-3.0f)
-#define VID_MAX			(31)
-#define VID_MIN			(0)
+#define VOLT_STEP       (-3.0f)		// mV
 
-/* Adjust vid till we are just above volt_target. We should have already set
- * vid_start before calling this function. */
-int mcompat_find_chain_vid(int chain_id, int chip_num, int vid_start, int volt_target)
+int mcompat_find_chain_vid(int chain_id, int chip_num, int vid_start, double volt_target)
 {
 	int chip_volt[MCOMPAT_CONFIG_MAX_CHIP_NUM] = {0};
 	int vid = vid_start;
+	double volt_diff_prev;
+	double volt_diff;
 	double volt_avg;
 
-	mcompat_cfg_tsadc_divider(chain_id, 120);
+	// config to V-sensor
+	mcompat_configure_tvsensor(chain_id, CMD_ADDR_BROADCAST, 0);
 	cgsleep_ms(1);
 
-	mcompat_configure_tvsensor(chain_id, ADDR_BROADCAST, 0);
-	cgsleep_ms(1);
-
-	applog(LOG_NOTICE, "chain%d find_chain_vid: start_vid = %d, target_volt = %d", 
+	applog(LOG_NOTICE, "chain%d find_chain_vid: start_vid = %d, target_volt = %.1f",
 		chain_id, vid_start, volt_target);
 
-	mcompat_get_chip_volt(chain_id, chip_num, chip_volt);
-	volt_avg = get_average(chip_volt, chip_num);
-	applog(LOG_NOTICE, "Chain %d VID %d voltage %.1f", chain_id, vid, volt_avg);
-
-	/* Go down voltage till we're below the target */
-	while (volt_avg >= volt_target) {
-		if (vid >= VID_MAX) {
-			applog(LOG_WARNING, "Chain %d unable to get below target voltage %d by VID %d",
-			       chain_id, volt_target, vid);
-			break;
-		}
-		vid++;
-		mcompat_set_vid(chain_id, vid);
-		cgsleep_ms(500);
-		mcompat_get_chip_volt(chain_id, chip_num, chip_volt);
-		volt_avg = get_average(chip_volt, chip_num);
-		applog(LOG_NOTICE, "Chain %d VID %d voltage %.1f", chain_id, vid, volt_avg);
+	// set start vid
+	mcompat_set_vid(chain_id, vid);
+	cgsleep_ms(3000);
+	mcompat_get_chip_volt(chain_id, chip_volt);
+	volt_avg = mcompat_get_average_volt(chip_volt, chip_num);
+	volt_diff_prev = volt_avg - volt_target;
+	if (volt_avg < 1) {
+		vid = -1;
+		goto out;
 	}
-	cgsleep_ms(2500);
 
-	mcompat_get_chip_volt(chain_id, chip_num, chip_volt);
-	volt_avg = get_average(chip_volt, chip_num);
 	applog(LOG_NOTICE, "Chain %d VID %d voltage %.1f", chain_id, vid, volt_avg);
 
-	/* Now go down voltage till we're above the target, final point should
-	 * be closest without going below voltage */
-	while (volt_avg < volt_target) {
-		if (vid <= VID_MIN) {
-			applog(LOG_WARNING, "Chain %d unable to get above target voltage %d by VID %d",
-			       chain_id, volt_target, vid);
-			break;
-		}
-		vid--;
-		mcompat_set_vid(chain_id, vid);
+	// set vid again with estimated value when volt_diff > 10mV
+	if (abs(volt_diff_prev) > 10) {
+		// estimate new vid
+		vid = vid_start - volt_diff_prev / VOLT_STEP;
+		if (vid > VID_MAX)
+			vid = VID_MAX;
+		else if (vid < VID_MIN)
+			vid = VID_MIN;
+
+		mcompat_set_vid_by_step(chain_id, vid_start, vid);
 		cgsleep_ms(3000);
-		mcompat_get_chip_volt(chain_id, chip_num, chip_volt);
-		volt_avg = get_average(chip_volt, chip_num);
+		mcompat_get_chip_volt(chain_id, chip_volt);
+		volt_avg = mcompat_get_average_volt(chip_volt, chip_num);
+		volt_diff_prev = volt_avg - volt_target;
+		if (volt_avg < 1) {
+			vid = -1;
+			goto out;
+		}
+
 		applog(LOG_NOTICE, "Chain %d VID %d voltage %.1f", chain_id, vid, volt_avg);
 	}
 
-	mcompat_configure_tvsensor(chain_id, ADDR_BROADCAST, 1);
+	while (1) {
+		(volt_diff_prev < 0) ? (vid--) : (vid++);
+		if (vid > VID_MAX)
+			vid = VID_MAX;
+		else if (vid < VID_MIN)
+			vid = VID_MIN;
+
+		mcompat_set_vid(chain_id, vid);
+		cgsleep_ms(5000);
+		mcompat_get_chip_volt(chain_id, chip_volt);
+		volt_avg = mcompat_get_average_volt(chip_volt, chip_num);
+		volt_diff = volt_avg - volt_target;
+		if (volt_avg < 1) {
+			vid = -1;
+			goto out;
+		}
+
+		applog(LOG_NOTICE, "Chain %d VID %d voltage %.1f", chain_id, vid, volt_avg);
+
+		if (volt_diff_prev < 0) {
+			/* voltage increasing, vid decreasing */
+			// finish searching if the sign of volt_diff is changed
+			// or reaches the minimal vid
+			if (volt_diff >= 0 || vid == VID_MIN) {
+				if (-volt_diff_prev < volt_diff) {
+					// the last vid is closer to the target
+				    mcompat_set_vid(chain_id, ++vid);
+				    cgsleep_ms(500);
+				}
+				break;
+			}
+		} else {
+			/* voltage decreasing, vid increasing */
+			// finish searching if the sign of volt_diff is changed
+			// or reaches the maximal vid
+			if (volt_diff <= 0 || vid == VID_MAX) {
+				if (volt_diff_prev < -volt_diff) {
+					// the last vid is closer to the target
+				    mcompat_set_vid(chain_id, --vid);
+				    cgsleep_ms(500);
+				}
+				break;
+			}
+		}
+
+	    volt_diff_prev = volt_diff;
+	}
+
+out:
+	// config to T-sensor
+	mcompat_configure_tvsensor(chain_id, CMD_ADDR_BROADCAST, 1);
 
 	return vid;
 }
@@ -2020,6 +1979,7 @@ static HUB_DEV_T s_dev_list[] = {
 	{NULL, 0x43C30000, 0x2000, "spi"},
 	{NULL, 0x43C00000, 0x1000, "peripheral"},
 	//{NULL, 0x43C32000, 0x1000, "sha256"},
+	{NULL, 0xF8000000, 0x1000, "zynq"},
 };
 
 #if 0
@@ -2039,6 +1999,11 @@ static HUB_DEV_T s_dev_list[] = {
 };
 #endif
 
+#define INDEX_SPI           0
+#define INDEX_PERIPHERAL    1
+//#define INDEX_SHA256        2
+#define INDEX_ZYNQ          2
+
 void hub_hardware_init(void)
 {
 	int fd = 0;
@@ -2057,7 +2022,7 @@ void hub_hardware_init(void)
 	applog(LOG_INFO, "total: %d dev will mmap.", iMax);
 	for(i = 0; i < iMax; i++)
 	{
-		s_dev_list[i].vir_base = mmap(NULL, _MAX_MEM_RANGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, s_dev_list[i].phy_addr);
+		s_dev_list[i].vir_base = mmap(NULL, s_dev_list[i].mem_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, s_dev_list[i].phy_addr);
 		if (MAP_FAILED == s_dev_list[i].vir_base)
 		{
 			close(fd);
@@ -2080,12 +2045,13 @@ void hub_hardware_deinit(void)
 
 	for(i = 0; i < iMax; i++)
 	{
-		munmap((void *)s_dev_list[i].vir_base, _MAX_MEM_RANGE);
+		munmap((void *)s_dev_list[i].vir_base, s_dev_list[i].mem_size);
 		applog(LOG_INFO, "unmap %s:vir:%p.", s_dev_list[i].name, s_dev_list[i].vir_base);
 	}
 }
 
 /*  vid, iic, uart */
+// compatible values for different vid types
 static int s_vid_map[][3] = {
     {0,  1560, 54},
     {1,  1552, 60},
@@ -2120,144 +2086,98 @@ static int s_vid_map[][3] = {
     {30, 1327, 248},
     {31, 1320, 255},
 };
-// compatible values for different vid types. add by duanhao
-/*
+#if 0
 static int s_vid_map[][3] = {
-	{0,  1498,  22},
-	{1,  1489,  29},
-	{2,  1480,  36},
-	{3,  1471,  43},
-	{4,  1462,  49},
-	{5,  1453,  56},
-	{6,  1445,  63},
-	{7,  1436,  70},
-	{8,  1427,  77},
-	{9,  1418,  84},
-	{10, 1409,  90},
-	{11, 1400,  97},
-	{12, 1391,  104},
-	{13, 1383,  111},
-	{14, 1374,  118},
-	{15, 1365,  125},
-	{16, 1356,  132},
-	{17, 1347,  138},
-	{18, 1338,  145},
-	{19, 1329,  152},
-	{20, 1320,  159},
-	{21, 1312,  159},
-	{22, 1303,  159},
-	{23, 1294,  159},
-	{24, 1285,  159},
-	{25, 1276,  159},
-	{26, 1268,  159},
-	{27, 1259,  159},
-	{28, 1250,  159},
-	{29, 1241,  159},
-	{30, 1233,  159},
-	{31, 1224,  159},
+	{0,  1608, 54},
+	{1,  1599, 60},
+	{2,  1590, 67},
+	{3,  1581, 73},
+	{4,  1572, 80},
+	{5,  1563, 86},
+	{6,  1554, 93},
+	{7,  1545, 99},
+	{8,  1536, 106},
+	{9,  1527, 112},
+	{10, 1518, 119},
+	{11, 1509, 125},
+	{12, 1500, 132},
+	{13, 1491, 138},
+	{14, 1482, 145},
+	{15, 1473, 151},
+	{16, 1464, 158},
+	{17, 1455, 164},
+	{18, 1446, 171},
+	{19, 1437, 177},
+	{20, 1428, 184},
+	{21, 1419, 190},
+	{22, 1410, 197},
+	{23, 1401, 203},
+	{24, 1392, 210},
+	{25, 1383, 216},
+	{26, 1374, 223},
+	{27, 1365, 229},
+	{28, 1356, 236},
+	{29, 1347, 242},
+	{30, 1338, 248},
+	{31, 1329, 255},
 };
-*/
-/*
- * static int s_vid_map[][3] = {
- * {0,  1608,  0},
- * {1,  1598,  5},
- * {2,  1588,  10},
- * {3,  1579,  15},
- * {4,  1570,  20},
- * {5,  1560,  25},
- * {6,  1551,  30},
- * {7,  1541,  35},
- * {8,  1532,  40},
- * {9,  1523,  45},
- * {10, 1513,  50},
- * {11, 1503,  55},
- * {12, 1494,  60},
- * {13, 1484,  65},
- * {14, 1475,  70},
- * {15, 1466,  75},
- * {16, 1456,  80},
- * {17, 1447,  85},
- * {18, 1437,  90},
- * {19, 1428,  95},
- * {20, 1418,  100},
- * {21, 1409,  105},
- * {22, 1399,  110},
- * {23, 1390,  115},
- * {24, 1380,  120},
- * {25, 1371,  125},
- * {26, 1361,  130},
- * {27, 1352,  135},
- * {28, 1343,  140},
- * {29, 1333,  145},
- * {30, 1324,  150},
- * {31, 1314,  155},
- * };
- */
+#endif
 
+pthread_mutex_t s_i2c_lock;
+
+static void hub_i2c_reset();
+static bool hub_set_vid_vid(uint8_t chain_id, int vid);
 static bool hub_set_vid_i2c(uint8_t chain_id, int vid);
 static bool hub_set_vid_uart(uint8_t chain_id, int vid);
 static void send_uart(const char *path, char byte);
+static int  get_vol_on_i2c(int chain);
 static bool set_vol_on_i2c(int chain, int vol);
 static bool set_power_on_i2c(int chain, int val);
 
-
-
 bool hub_set_vid(uint8_t chain_id, int vol)
 {
-	int type = 0;
-
-	type = misc_get_vid_type();
-	switch(type)
+	/* FIXME: g_vid_type is only available for T1/T2 */
+	switch(g_vid_type)
 	{
-		case MCOMPAT_LIB_VID_VID_TYPE:
-		{
-			hub_set_vid_vid(chain_id, vol);
-			return true;
-		}
-
 		case MCOMPAT_LIB_VID_I2C_TYPE:
-		{
-			if (hub_set_vid_i2c(chain_id, vol))
-			{
-				return true;
-			}
-			else
-			{
-				return false;
-			}
-		}
-
+			return hub_set_vid_i2c(chain_id, vol);
 		case MCOMPAT_LIB_VID_UART_TYPE:
-		{
-			if (hub_set_vid_uart(chain_id, vol))
-			{
-				return true;
-			}
-			else
-			{
-				return false;
-			}
-		}
-
-		case MCOMPAT_LIB_VID_GPIO_I2C_TYPE:
-		{
-			applog(LOG_ERR, "%s,%d:no impl type:MCOMPAT_LIB_VID_GPIO_I2C_TYPE.", __FILE__, __LINE__);
-			break;
-		}
-
+			return hub_set_vid_uart(chain_id, vol);
+		case MCOMPAT_LIB_VID_VID_TYPE:
 		default:
-		{
-			applog(LOG_ERR, "%s,%d:err vid type:%d.", __FILE__, __LINE__, type);
-			break;
-		}
+			return hub_set_vid_vid(chain_id, vol);
 	}
 
 	return true;
 }
 
+bool mcompat_i2c_feed_watchdog()
+{
+	/* Do something to keep i2c power alive */
+	return get_vol_on_i2c(0) != -1;
+}
+
+#define ZYNQ_I2C_RESET_CTRL_OFFSET			(0x224)
+
+static void hub_i2c_reset()
+{
+	uint8_t *reg = s_dev_list[INDEX_ZYNQ].vir_base + ZYNQ_I2C_RESET_CTRL_OFFSET;
+
+	*(volatile unsigned int*)reg = 0x1;
+    sleep(1);
+	*(volatile unsigned int*)reg = 0x0;
+	sleep(1);	/* It's necessary to wait for 1 sec after reset */
+	applog(LOG_NOTICE, "i2c hw reset done");
+}
+
+#define IIC_VOL_MAX             	(1530)
+
 static bool hub_set_vid_i2c(uint8_t chan_id, int vid)
 {
 	int vol = s_vid_map[vid][1];
+
+	if (vol > IIC_VOL_MAX)
+		vol = IIC_VOL_MAX;
 
 	set_vol_on_i2c(chan_id + 1 , vol);
 
@@ -2276,66 +2196,193 @@ static bool hub_set_vid_uart(uint8_t chain_id, int vid)
 	return true;
 }
 
-
 static void hub_set_power_en_i2c(uint8_t chain_id,int value)
 {
-    set_power_on_i2c(chain_id + 1, value);
+	set_power_on_i2c(chain_id + 1, value);
+}
+
+bool set_timeout_on_i2c(int time)
+{
+	bool ret = true;
+	int i;
+	int fd;
+	int sum = 0;
+	unsigned char buffer[10] = {0};
+	struct i2c_rdwr_ioctl_data packets;
+	struct i2c_msg messages[2];
+
+	pthread_mutex_lock(&s_i2c_lock);
+
+	fd = open(I2C_DEVICE_NAME, O_RDWR);
+	if(fd < 0) {
+		applog(LOG_ERR, "%s,%d:open %s failled: %d.", __FILE__, __LINE__, I2C_DEVICE_NAME, errno);
+		ret = false;
+		goto out2;
+	}
+
+	buffer[0] = 0x00;
+	buffer[1] = 0xab;
+	buffer[2] = 0x00;
+	buffer[3] = 0x70;
+	buffer[4] = 0x00;
+	buffer[5] = 0x01;
+	buffer[6] = (time/30);
+	for (i = 0; i < 7; i++)
+		sum = sum + buffer[i];
+	buffer[7] = sum & 0xff;
+	buffer[8] = 0xcd;
+
+	messages[0].addr  = I2C_SLAVE_ADDR;
+	messages[0].flags = I2C_M_IGNORE_NAK;
+	messages[0].len   = sizeof(buffer);
+	messages[0].buf   = buffer;
+
+	packets.msgs      = messages;
+	packets.nmsgs     = 1;
+
+	if(ioctl(fd, I2C_RDWR, &packets) < 0) {
+		applog(LOG_ERR, "%s,%d:write iic failled: %d.", __FILE__, __LINE__, errno);
+		hub_i2c_reset();
+		ret = false;
+		goto out1;
+	}
+
+out1:
+	close(fd);
+out2:
+	pthread_mutex_unlock(&s_i2c_lock);
+	return ret;
 }
 
 static bool set_power_on_i2c(int chain, int val)
 {
-    int i;
+	bool ret;
+	int i;
+	int fd;
+	int sum = 0;
+	unsigned char buffer[10] = {0};
+	struct i2c_rdwr_ioctl_data packets;
+	struct i2c_msg messages[2];
+
+	pthread_mutex_lock(&s_i2c_lock);
+
+	fd = open(I2C_DEVICE_NAME, O_RDWR);
+	if(fd < 0) {
+		applog(LOG_ERR, "%s,%d:open %s failled: %d.", __FILE__, __LINE__, I2C_DEVICE_NAME, errno);
+		ret = false;
+		goto out2;
+	}
+
+	buffer[0] = 0x00;
+	buffer[1] = 0xab;
+	buffer[2] = 0x00;
+	buffer[3] = 0x85;
+	buffer[4] = 0x00;
+	buffer[5] = 0x02;
+	buffer[6] = chain;
+	if(val != 0)
+		buffer[7] = 0x01;
+	else
+		buffer[7] = 0x02;
+
+	for (i = 0; i < 8; i++)
+		sum = sum + buffer[i];
+	buffer[8] = sum & 0xff;
+	buffer[9] = 0xcd;
+
+	messages[0].addr  = I2C_SLAVE_ADDR;
+	messages[0].flags = I2C_M_IGNORE_NAK;
+	messages[0].len   = sizeof(buffer);
+	messages[0].buf   = buffer;
+
+	packets.msgs      = messages;
+	packets.nmsgs     = 1;
+
+	if(ioctl(fd, I2C_RDWR, &packets) < 0) {
+		applog(LOG_ERR, "%s,%d:write iic failled: %d.", __FILE__, __LINE__, errno);
+		hub_i2c_reset();
+		ret = false;
+		goto out1;
+	}
+
+out1:
+	close(fd);
+out2:
+	pthread_mutex_unlock(&s_i2c_lock);
+	return ret;
+}
+
+static int get_vol_on_i2c(int chain)
+{
+	int ret;
+    int i,j;
     int fd;
-    int sum = 0;
-    unsigned char buffer[10] = {0};
+    int sum;
+    unsigned char buffer[12] = {0};
+    unsigned char reg[12] = {0};
     struct i2c_rdwr_ioctl_data packets;
     struct i2c_msg messages[2];
 
+	pthread_mutex_lock(&s_i2c_lock);
+
     fd = open(I2C_DEVICE_NAME, O_RDWR);
     if(fd < 0){
-        applog(LOG_ERR, "%s,%d:open %s failled: %d.", __FILE__, __LINE__, I2C_DEVICE_NAME, errno);
-        return false;
+        applog(LOG_ERR, "%s,%d:open %s failled: %d.\n", __FILE__, __LINE__, I2C_DEVICE_NAME, errno);
+        ret = -1;
+		goto out2;
     }
 
     buffer[0] = 0x00;
     buffer[1] = 0xab;
     buffer[2] = 0x00;
-    buffer[3] = 0x85;
+    buffer[3] = 0x02;
     buffer[4] = 0x00;
-    buffer[5] = 0x02;
+    buffer[5] = 0x04;
     buffer[6] = chain;
-    if(val != 0){
-        buffer[7] = 0x01;
-    }else{
-        buffer[7] = 0x02;
+    buffer[7] = 0x00;
+    buffer[8] = 0x00;
+    buffer[9] = 0x00;
+	sum = 0;
+    for(i=0; i<10; i++){
+        sum = sum + buffer[i];
     }
+    buffer[10] = sum & 0xff;
+    buffer[11] = 0xcd;
 
-    for(i=0; i<8; i++){
-    sum = sum + buffer[i];
-    }
-    buffer[8] = sum & 0xff;
-    buffer[9] = 0xcd;
+    memset(reg,0,sizeof(reg));
 
-    messages[0].addr  = I2C_SLAVE_ADDR;
-    messages[0].flags = I2C_M_IGNORE_NAK;
-    messages[0].len   = sizeof(buffer);
+    messages[0].addr  = I2C_SLAVE_ADDR;  
+    messages[0].flags = 0; 
+    messages[0].len   = sizeof(buffer);  
     messages[0].buf   = buffer;
 
-    packets.msgs      = messages;
-    packets.nmsgs     = 1;
+    messages[1].addr  = I2C_SLAVE_ADDR;  
+    messages[1].flags = I2C_M_RD;  
+    messages[1].len   = sizeof(reg);  
+    messages[1].buf   = reg;
 
-    if(ioctl(fd, I2C_RDWR, &packets) < 0) {
-        applog(LOG_ERR, "%s,%d:write iic failled: %d.", __FILE__, __LINE__, errno);
-        close(fd);
-        return false;
+    packets.msgs      = messages;  
+    packets.nmsgs     = 2; 
+
+	if(ioctl(fd, I2C_RDWR, &packets) < 0) {  
+        applog(LOG_ERR, "%s,%d:write iic failled: %d.\n", __FILE__, __LINE__, errno);
+		hub_i2c_reset();
+        ret = -1;
+		goto out1;
     }
 
-    close(fd);
-    return true;
+	ret = (reg[9] << 8) + reg[8];
+
+out1:
+	close(fd);
+out2:
+	pthread_mutex_unlock(&s_i2c_lock);
+    return ret;
 }
 
 static bool set_vol_on_i2c(int chain, int vol)
 {
+	bool ret;
 	int i;
 	int fd;
 	int sum = 0;
@@ -2343,11 +2390,14 @@ static bool set_vol_on_i2c(int chain, int vol)
 	struct i2c_rdwr_ioctl_data packets;
 	struct i2c_msg messages[2];
 
+	pthread_mutex_lock(&s_i2c_lock);
+
 	fd = open(I2C_DEVICE_NAME, O_RDWR);
 	if (fd < 0)
 	{
 		applog(LOG_ERR, "%s,%d:open %s failled: %d.", __FILE__, __LINE__, I2C_DEVICE_NAME, errno);
-		return false;
+		ret = false;
+		goto out2;
 	}
 
 	buffer[0] = 0x00;
@@ -2377,12 +2427,16 @@ static bool set_vol_on_i2c(int chain, int vol)
 
 	if (ioctl(fd, I2C_RDWR, &packets) < 0) {
 		applog(LOG_ERR, "%s,%d:write iic failled: %d.", __FILE__, __LINE__, errno);
-		close(fd);
-		return false;
+		hub_i2c_reset();
+		ret = false;
+		goto out1;
 	}
 
+out1:
 	close(fd);
-	return true;
+out2:
+	pthread_mutex_unlock(&s_i2c_lock);
+	return ret;
 }
 
 static void send_uart(const char *path, char byte)
@@ -2410,73 +2464,10 @@ static void send_uart(const char *path, char byte)
 		applog(LOG_ERR, "%s,%d:write tty failled: %d.", __FILE__, __LINE__, errno);
 	}
 
-	/* for debug */
-	#if 0
-	int i = 0;
-	applog(LOG_DEBUG, "uart %s send:", path);
-	for(i = 0; i < 5; i++)
-	{
-	applog(LOG_DEBUG, "%02X,", buf[i]);
+	close(tty_fd);
+
+	return;
 }
-applog(LOG_DEBUG, "");
-#endif
-
-close(tty_fd);
-
-return;
-}
-
-#if 0
-#ifdef SYSTEM_LINUX
-static void hub_hardware_init(void)
-{
-int fd = 0;
-int i = 0;
-int iMax = sizeof(s_dev_list) / sizeof(s_dev_list[0]);
-
-applog(LOG_INFO, "max range: 0x%x.", PAGE_SIZE);
-
-fd = open("/dev/mem", O_RDWR | O_SYNC);
-if (-1 == fd)
-{
-applog(LOG_ERR, "open /dev/mem:");
-return;
-}
-
-applog(LOG_INFO, "total: %d dev will mmap.", iMax);
-for(i = 0; i < iMax; i++)
-{
-s_dev_list[i].vir_base = mmap(NULL, s_dev_list[i].mem_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, s_dev_list[i].phy_addr);
-if (MAP_FAILED == s_dev_list[i].vir_base)
-{
-close(fd);
-applog(LOG_ERR, "mmap %s:phy:0x%08x => vir:%p size:0x%x fail.", s_dev_list[i].name, s_dev_list[i].phy_addr, s_dev_list[i].vir_base, s_dev_list[i].mem_size);
-return;
-}
-
-applog(LOG_INFO, "mmap %s:phy:0x%08x => vir:%p size:0x%x ok.", s_dev_list[i].name, s_dev_list[i].phy_addr, s_dev_list[i].vir_base, s_dev_list[i].mem_size);
-}
-
-applog(LOG_INFO, "total: %d dev mmap done.", iMax);
-
-close(fd);
-}
-
-static void hub_hardware_deinit(void)
-{
-int i = 0;
-int iMax = sizeof(s_dev_list) / sizeof(s_dev_list[0]);
-
-for(i = 0; i < iMax; i++)
-{
-munmap((void *)s_dev_list[i].vir_base, s_dev_list[i].mem_size);
-applog(LOG_INFO, "unmap %s:vir:%p.", s_dev_list[i].name, s_dev_list[i].vir_base);
-}
-}
-
-
-#endif
-#endif
 
 void hub_init(void)
 {
@@ -2487,10 +2478,6 @@ void hub_deinit(void)
 {
 	hub_hardware_deinit();
 }
-
-#define INDEX_SPI           0
-#define INDEX_PERIPHERAL    1
-#define INDEX_SHA256        2
 
 
 // for peripheral ip
@@ -2782,7 +2769,6 @@ int push_one_cmd(uint8_t spi_id, uint8_t* tx_buf8, uint32_t len_cfg, uint32_t la
 
 	if (wait_spi_idle(spi_id, 10000) == XST_FAILURE) return XST_FAILURE;
 
-
 	// write header to buffer
 	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_WRITE_HEAD_ADDR, cmd_header);
 
@@ -2790,13 +2776,14 @@ int push_one_cmd(uint8_t spi_id, uint8_t* tx_buf8, uint32_t len_cfg, uint32_t la
 	// write data to buffer
 	fill_tx_buffer(spi_id, tx_buf8+2, byte_len-2); // Not include tx
 
-
 	// send command execution
 	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG0_ADDR, len_cfg);
 	if (last_job)
-		Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG1_ADDR, (0x00000001 | CHK_HY | CHK_LN));
+		Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG1_ADDR, 
+			0x00000001 | CHK_CMD | CHK_HY | CHK_LN);
 	else
-		Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG1_ADDR, (0x00000011 | CHK_HY | CHK_LN));
+		Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG1_ADDR, 
+			0x00000011 | CHK_CMD | CHK_HY | CHK_LN);
 
 	return XST_SUCCESS;
 }
@@ -2804,6 +2791,14 @@ int push_one_cmd(uint8_t spi_id, uint8_t* tx_buf8, uint32_t len_cfg, uint32_t la
 /***************************************/
 //              interface
 /***************************************/
+
+
+void hub_spi_reset(uint8_t spi_id)
+{
+	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+MAIN_CFG_REG1_ADDR,0x00000010);
+	cgsleep_us(1);
+	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+MAIN_CFG_REG1_ADDR,0x0000001F);
+}
 
 int hub_spi_init(uint8_t spi_id, uint8_t chip_num)
 {
@@ -2823,16 +2818,34 @@ int hub_spi_init(uint8_t spi_id, uint8_t chip_num)
 
 	Status = Xil_SPI_In32(SPI_RESET_REG);
 
-	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+MAIN_CFG_REG1_ADDR,0x00000010);
-	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+MAIN_CFG_REG1_ADDR,0x0000001F);
+	hub_spi_reset(spi_id);
+
 	// config max chip number
 	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+MAIN_CFG_REG0_ADDR,0x00041004|(chip_num<<24));
 	// config not check header
-	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG3_ADDR,0x000F00FF);
+//	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG3_ADDR,0x000F00FF);
+	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG3_ADDR, 0x000F0000 & chip_num);
 	// config mask of each interrupt
 	Xil_SPI_Out32(MAIN_CFG_REG2_ADDR, 0x00000);
 
+	pthread_mutex_init(&s_i2c_lock, NULL);
+
 	return XST_SUCCESS;
+}
+
+void hub_spi_clean_chain(uint32_t spi_id)
+{
+	uint8_t spi_tx[MCOMPAT_CONFIG_MAX_CMD_LENGTH] = {0};
+	uint8_t spi_rx[MCOMPAT_CONFIG_MAX_CMD_LENGTH] = {0};
+
+	spi_tx[0] = CMD_RESET;
+	spi_tx[1] = CMD_ADDR_BROADCAST;
+	spi_tx[2] = 0xff;
+	spi_tx[3] = 0xff;
+
+	do_spi_cmd(spi_id, spi_tx, spi_rx, 0x10001000);
+
+	hub_spi_reset(spi_id);
 }
 
 void hub_set_spi_speed(uint8_t spi_id, int select)
@@ -2999,7 +3012,7 @@ int pop_one_rece(uint8_t spi_id, uint8_t* rx_buf8, uint32_t len_cfg)
 
 	// wait receive queue ready
 	if (rece_queue_ready_check(spi_id, len, 50000) == false) {
-		applog(LOG_WARNING, "Check receive buffer ready timeout! ");
+		applog(LOG_INFO, "chain%d check receive buffer ready timeout!", spi_id);
 		return XST_FAILURE;
 	}
 	/*
@@ -3020,12 +3033,21 @@ int do_spi_cmd(uint8_t spi_id, uint8_t* tx_buf8, uint8_t* rx_buf8, uint32_t len_
 	// reset_rx_buffer(spi_id);
 
 	// push tx data to send buffer and start command
-	if (push_one_cmd(spi_id, tx_buf8, len_cfg, 1) != XST_SUCCESS) return XST_FAILURE;
+	if (push_one_cmd(spi_id, tx_buf8, len_cfg, 1) != XST_SUCCESS) {
+		applog(LOG_ERR, "ERROR - failed to send spi cmd");
+		return XST_FAILURE;
+	}
 
 	// read back rx data
-	if (pop_one_rece(spi_id, rx_buf8, len_cfg) != XST_SUCCESS) return XST_FAILURE;
+	if (pop_one_rece(spi_id, rx_buf8, len_cfg) != XST_SUCCESS) {
+		applog(LOG_ERR, "ERROR - failed to recv spi data");
+		return XST_FAILURE;
+	}
 
-	if ((tx_buf8[0] & 0x0f) != (rx_buf8[0] & 0x0f))  return XST_FAILURE;
+	if ((tx_buf8[0] & 0x0f) != (rx_buf8[0] & 0x0f)) {
+		hexdump_error("ERROR - recvbuf:", rx_buf8, 16);
+		return XST_FAILURE;
+	}
 
 	// Clear status. Not mandatory but suggest
 	clear_wait_st_idle(spi_id, 200);
@@ -3037,6 +3059,7 @@ int do_spi_cmd(uint8_t spi_id, uint8_t* tx_buf8, uint8_t* rx_buf8, uint32_t len_
 void enable_auto_cmd0a(uint8_t spi_id, uint32_t threshold, uint32_t msb, uint32_t lsb, uint32_t large_en, uint32_t mode )//mode : 1 only cmd0a;0 cmd08 follows cmd0a
 {
 	uint32_t val;
+	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG1_ADDR, 0x00000000 | CHK_CMD);
 	val = ((msb << 24) & 0xff000000) | ((lsb << 16) & 0xff0000) | ((mode & 0x1) << 14) | ((large_en & 0x1) << 13) | (0x1 << 12) | ( threshold & 0xfff );
 	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+AUTO_CMD0A_REG0_ADDR, val);
 }
@@ -3064,7 +3087,7 @@ int enable_auto_nonce(uint8_t spi_id, uint16_t cmd08_cmd, uint32_t len_cfg)
 	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+MAIN_CFG_REG3_ADDR, 0x000000ff); // auto cmd08 gap
 	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG0_ADDR, len_cfg);
 	//Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG1_ADDR, 0x00000002); // clear status
-	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG1_ADDR, 0x00000304); // cmd08 do
+	Xil_SPI_Out32(SPI_BASEADDR_GAP*spi_id+CMD_CTRL_REG1_ADDR, 0x00000300 | CHK_CMD); // cmd08 do
 
 	return XST_SUCCESS;
 }
@@ -3083,16 +3106,16 @@ void hub_set_power_en(uint8_t chain_id, int value)
 {
 	uint32_t reg_val;
 
+	if (MCOMPAT_LIB_MINER_TYPE_T1 == g_miner_type
+		&& MCOMPAT_LIB_VID_I2C_TYPE == g_vid_type) {
+		hub_set_power_en_i2c(chain_id, value);
+		sleep(3);
+	}
+
 	reg_val = Xil_Peripheral_In32(MCOMPAT_PERIPHERAL_S00_AXI_SLV_REG8_OFFSET);
 	Xil_Peripheral_Out32(MCOMPAT_PERIPHERAL_S00_AXI_SLV_REG8_OFFSET, (reg_val & (~(0x1 << (18 + chain_id)))) | ((value & 0x1) << (18 + chain_id)));
 	//reg_val = Xil_In32(XPAR_VID_LED_BUZZER_CTRL_0_S00_AXI_BASEADDR + VID_LED_BUZZER_CTRL_S00_AXI_SLV_REG0_OFFSET + chain_id*4);
 	//Xil_Peripheral_Out32(XPAR_VID_LED_BUZZER_CTRL_0_S00_AXI_BASEADDR + VID_LED_BUZZER_CTRL_S00_AXI_SLV_REG0_OFFSET + chain_id*4, (reg_val & 0xfffeffff) | ((value & 0x1) << 16));
-
-    if(misc_get_vid_type() == MCOMPAT_LIB_VID_I2C_TYPE)
-    {
-        hub_set_power_en_i2c(chain_id, value);
-        sleep(3);
-    }
 }
 
 // 1.8v GPIO output
@@ -3236,7 +3259,7 @@ static void hub_get_avgtemp_stat(uint8_t chain_id,mcompat_temp_s *temp_ctrl)
 #endif
 
 
-void hub_set_vid_vid(uint8_t chain_id, int vid)
+static bool hub_set_vid_vid(uint8_t chain_id, int vid)
 {
 	uint32_t reg_val = 0;
 	int i = 0;
@@ -3269,6 +3292,8 @@ void hub_set_vid_vid(uint8_t chain_id, int vid)
 	Xil_Peripheral_Out32(MCOMPAT_PERIPHERAL_S00_AXI_SLV_REG3_OFFSET, 0x1 );
 
 	cgsleep_ms(100);
+
+	return true;
 }
 
 void hub_set_vid_uart_select(uint8_t spi_id)
@@ -4413,9 +4438,8 @@ bool hub_cmd_read_register(unsigned char chain_id, unsigned char chip_id, unsign
 	crc1 = CRC16_2(tmp_buf, len + 2);
 	crc2 = (spi_rx[2 + len + 0] << 8) + (spi_rx[2 + len + 1] << 0);
 
-	if(crc1 != crc2)
-	{
-		applog(LOG_WARNING, "%s crc error !\n", __FUNCTION__);
+	if (crc1 != crc2) {
+		applog(LOG_WARNING, "%s crc error !", __FUNCTION__);
 		return false;
 	}
 
@@ -4460,9 +4484,8 @@ bool hub_cmd_read_write_reg0d(unsigned char chain_id, unsigned char chip_id, uns
 	crc1 = CRC16_2(tmp_buf, len + 2);
 	crc2 = (spi_rx[2 + len + 0] << 8) + (spi_rx[2 + len + 1] << 0);
 
-	if(crc1 != crc2)
-	{
-		applog(LOG_WARNING, "%s crc error !\n", __FUNCTION__);
+	if (crc1 != crc2) {
+		applog(LOG_WARNING, "%s crc error !", __FUNCTION__);
 		return false;
 	}
 
@@ -4511,33 +4534,27 @@ bool hub_cmd_read_result(unsigned char chain_id, unsigned char chip_id, unsigned
 	spi_tx[0] = CMD_READ_RESULT;
 	spi_tx[1] = chip_id;
 
-	//cfg_len = 0x02000604;
+//	cfg_len = 0x02000605;
 	cfg_len += (0x02) << 24;
 	cfg_len += (0x00) << 16;
 	cfg_len += (((len / 2) + 2) & 0xff) << 8;
 	cfg_len += (((len / 2) + 1) & 0xff) << 0;
 
 	if (do_spi_cmd(chain_id, spi_tx, spi_rx, cfg_len) == XST_FAILURE)
-	{
 		return false;
-	}
 
 	if (spi_rx[1] == 0)
-	{
 		return false;
-	}
 
-	for(i = 0; i < len + 2; i = i + 2)
-	{
+	for (i = 0; i < len + 2; i = i + 2) {
 		tmp_buf[i + 0] = spi_rx[i + 1];
 		tmp_buf[i + 1] = spi_rx[i + 0];
 	}
 	crc1 = CRC16_2(tmp_buf, len + 2);
 	crc2 = (spi_rx[2 + len + 0] << 8) + (spi_rx[2 + len + 1] << 0);
 
-	if(crc1 != crc2)
-	{
-		applog(LOG_WARNING, "%s crc error !\n", __FUNCTION__);
+	if (crc1 != crc2) {
+		applog(LOG_WARNING, "%s crc error !", __FUNCTION__);
 		return false;
 	}
 
@@ -4552,19 +4569,16 @@ bool hub_cmd_auto_nonce(unsigned char chain_id, int mode, int len)
 	uint16_t cmd08 = 0x0800;
 	uint32_t cfg_len = 0;
 
+//	cfg_len = 0x02000605;
 	cfg_len += (0x02) << 24;
 	cfg_len += (0x00) << 16;
 	cfg_len += (((len / 2) + 2) & 0xff) << 8;
 	cfg_len += (((len / 2) + 1) & 0xff) << 0;
 
 	if (mode == 0)
-	{
 		disable_auto_nonce(chain_id);
-	}
 	else
-	{
 		enable_auto_nonce(chain_id, cmd08, cfg_len);
-	}
 
 	return true;
 }
@@ -4578,23 +4592,19 @@ bool hub_cmd_read_nonce(unsigned char chain_id, unsigned char *res, int len)
 	memset(spi_tx, 0, sizeof(spi_tx));
 	memset(spi_rx, 0, sizeof(spi_rx));
 
-	//cfg_len = 0x02000604;
+//	cfg_len = 0x02000605;
 	cfg_len += (0x02) << 24;
 	cfg_len += (0x00) << 16;
 	cfg_len += (((len / 2) + 2) & 0xff) << 8;
 	cfg_len += (((len / 2) + 1) & 0xff) << 0;
 
 	if (!rece_queue_has_nonce(chain_id, 1000))
-	{
 		return false;
-	}
 
 	read_nonce_buffer(chain_id, spi_rx, cfg_len);
 
 	if (spi_rx[1] == 0)
-	{
 		return false;
-	}
 
 	//print_data_hex("read_nonce rx:", spi_rx, len + 2);
 	memcpy(res, spi_rx, len + 2);
@@ -5228,8 +5238,7 @@ bool spi_cmd_read_register(unsigned char chain_id, unsigned char chip_id, unsign
 	crc1 = CRC16_2(tmp_buf, len + 2);
 	crc2 = (rx_buf[2 + len + 0] << 8) + (rx_buf[2 + len + 1] << 0);
 
-	if (crc1 != crc2)
-	{
+	if (crc1 != crc2) {
 		applog(LOG_WARNING, "%s crc error !", __FUNCTION__);
 		return false;
 	}
@@ -5302,8 +5311,7 @@ bool spi_cmd_read_write_reg0d(unsigned char chain_id, unsigned char chip_id, uns
 	crc1 = CRC16_2(tmp_buf, len + 2);
 	crc2 = (rx_buf[2 + len + 0] << 8) + (rx_buf[2 + len + 1] << 0);
 
-	if (crc1 != crc2)
-	{
+	if (crc1 != crc2) {
 		applog(LOG_WARNING, "%s crc error !", __FUNCTION__);
 		return false;
 	}
@@ -5366,8 +5374,7 @@ bool spi_cmd_read_result(unsigned char chain_id, unsigned char chip_id, unsigned
 	crc1 = CRC16_2(tmp_buf, len + 2);
 	crc2 = (rx_buf[2 + len + 0] << 8) + (rx_buf[2 + len + 1] << 0);
 
-	if (crc1 != crc2)
-	{
+	if (crc1 != crc2) {
 		applog(LOG_WARNING, "%s crc error !", __FUNCTION__);
 		return false;
 	}
@@ -5849,7 +5856,7 @@ int g_platform;
 int g_miner_type;
 int g_chain_num;
 int g_chip_num;
-
+int g_vid_type;
 
 bool sys_platform_init(int platform, int miner_type, int chain_num, int chip_num)
 {
@@ -5892,6 +5899,11 @@ bool sys_platform_init(int platform, int miner_type, int chain_num, int chip_num
 	init_mcompat_pwm();
 
 	init_mcompat_chain();
+
+	if (MCOMPAT_LIB_MINER_TYPE_T1 == g_miner_type)
+		g_vid_type = misc_get_vid_type();
+	else
+		g_vid_type = MCOMPAT_LIB_VID_UNKNOWN;
 
 	return true;
 }

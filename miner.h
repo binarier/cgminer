@@ -329,6 +329,7 @@ struct device_drv {
 	void (*get_statline_before)(char *, size_t, struct cgpu_info *);
 	void (*get_statline)(char *, size_t, struct cgpu_info *);
 	struct api_data *(*get_api_stats)(struct cgpu_info *);
+	struct api_data *(*get_api_debug)(struct cgpu_info *);
 	bool (*get_stats)(struct cgpu_info *);
 	void (*identify_device)(struct cgpu_info *); // e.g. to flash a led
 	char *(*set_device)(struct cgpu_info *, char *option, char *setting, char *replybuf);
@@ -1055,6 +1056,7 @@ extern int opt_T1Vol[];
 extern int opt_T1VID[];
 extern bool opt_T1auto;
 extern bool opt_T1_efficient;
+extern bool opt_T1_factory;
 extern bool opt_T1_performance;
 #endif
 #ifdef USE_ANT_S1

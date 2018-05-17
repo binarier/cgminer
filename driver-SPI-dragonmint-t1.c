@@ -17,7 +17,6 @@
 #include <unistd.h>
 #include <stdbool.h>
 #include <pthread.h>
-#include <math.h>
 
 #include "logging.h"
 #include "miner.h"
@@ -31,11 +30,17 @@
 
 #define T1_FANSPEED_INIT	(100)
 #define T1_TEMP_TARGET_INIT	(60)
-#define T1_TEMP_TARGET_RUN	(75)
+#define T1_TEMP_TARGET_RUN	(70)
+
+#define T1_DIFF_TUNE		(129)
+#define T1_DIFF_1HR		(256)
+#define T1_DIFF_4HR		(512)
+#define T1_DIFF_RUN		(1024)
 
 struct T1_chain *chain[MAX_CHAIN_NUM];
+uint8_t chain_mask;
 
-uint8_t T1Pll[MCOMPAT_CONFIG_MAX_CHAIN_NUM] = {0};
+uint16_t T1Pll[MCOMPAT_CONFIG_MAX_CHAIN_NUM];
 
 /* FAN CTRL */
 //dragonmint_fan_temp_s g_fan_ctrl;
@@ -43,6 +48,7 @@ static uint32_t show_log[MAX_CHAIN_NUM];
 static uint32_t update_cnt[MAX_CHAIN_NUM];
 static uint32_t write_flag[MAX_CHAIN_NUM];
 static uint32_t check_disable_flag[MAX_CHAIN_NUM];
+static volatile uint8_t g_debug_stats[MAX_CHAIN_NUM];
 
 static int total_chains;
 static int chains_tuned;
@@ -52,7 +58,7 @@ static dragonmint_reg_ctrl_t s_reg_ctrl;
 hardware_version_e g_hwver;
 //dragonmint_type_e g_type;
 int g_reset_delay = 0xffff;
-char volShowLog[MAX_CHAIN_NUM][256] = {0};
+char volShowLog[MAX_CHAIN_NUM][256];
 /* one global board_selector and spi context is enough */
 //static struct board_selector *board_selector;
 
@@ -70,16 +76,12 @@ struct T1_config_options T1_config_options = {
 /* override values with --bitmine-t1-options ref:sys:spi: - use 0 for default */
 static struct T1_config_options *parsed_config_options;
 
-int chain_plug[MAX_CHAIN_NUM] = {0};
-int chain_flag[MAX_CHAIN_NUM] = {0};
-int encore_flag[MAX_CHAIN_NUM] = {0};
+int chain_plug[MAX_CHAIN_NUM];
+int chain_flag[MAX_CHAIN_NUM];
 
 extern int chain_encore_flag[MAX_CHAIN_NUM];
 
 extern bool miner_retry_flag;
-
-static double vidscale = 1;
-static double pllscale = 1;
 
 #define  LOG_VOL_PREFIX "/tmp/log/volAnalys"
 void dragonmint_log_record(int cid, void* log, int len)
@@ -100,7 +102,6 @@ void dragonmint_log_record(int cid, void* log, int len)
 	fclose(fd);
 }
 
-/********** work queue */
 static void wq_enqueue(struct thr_info *thr, struct T1_chain *t1)
 {
 	struct work *work = get_work(thr, thr->id);
@@ -124,7 +125,7 @@ static void wq_enqueue(struct thr_info *thr, struct T1_chain *t1)
 		if (wq->num_elems >= t1->num_active_chips * 2) {
 			break;
 		}
-		if (rolls > work->drv_rolllimit) {
+		if (work->rolls > work->drv_rolllimit) {
 			work = get_work(thr, thr->id);
 			continue;
 		}
@@ -169,57 +170,116 @@ void exit_T1_chain(struct T1_chain *t1)
 	if (t1 == NULL)
 		return;
 	free(t1->chips);
+	t1->chips = NULL;
+	chain[t1->chain_id] = NULL;
+	chain_flag[t1->chain_id] = 0;
+
 	mcompat_set_led(t1->chain_id, LED_OFF);
 	mcompat_set_power_en(t1->chain_id, 0);
-	t1->chips = NULL;
 
 	free(t1);
 }
 
-static void config_vid(struct T1_chain *t1)
+static void get_temperatures(struct T1_chain *t1)
 {
-	int chain_id = t1->chain_id;
+	int i;
+	int temp[MAX_CHIP_NUM] = {0};
 
-	if (opt_T1auto)
-		opt_T1Vol[chain_id] = TUNE_VOLT_START;
+	mcompat_get_chip_temp(t1->chain_id, temp);
 
-	/* FIXME: support G9 */
-	mcompat_set_vid(chain_id, STARTUP_VID);
-	t1->iVid = STARTUP_VID;
-	cgsleep_ms(500);
+	for (i = 0; i < t1->num_active_chips; i++)
+		t1->chips[i].temp = temp[i];
+}
+
+static void get_voltages(struct T1_chain *t1)
+{
+	int i;
+
+	//configure for vsensor
+	mcompat_configure_tvsensor(t1->chain_id, CMD_ADDR_BROADCAST, 0);
+	for (i = 0; i < t1->num_active_chips; i++)
+		dragonmint_check_voltage(t1, i + 1, &s_reg_ctrl);
+
+	//configure for tsensor
+	mcompat_configure_tvsensor(t1->chain_id, CMD_ADDR_BROADCAST, 1);
+
+	dragonmint_get_voltage_stats(t1, &s_reg_ctrl);
 }
 
 static bool prechain_detect(struct T1_chain *t1, int idxpll)
 {
-	const int pll_to_setvid = 88;	// 53=650M, 88=1000M
+	int pll_lv_to_setspi;
+	int pll_lv_to_setvid;
 	int chain_id = t1->chain_id;
-
-	assert(pll_to_setvid < idxpll);
 
 	cgsleep_us(1000);
 
+	t1->pll = 0;
 	t1->base_pll = idxpll;
+	t1->iVid = STARTUP_VID;
 
-	config_vid(t1);
+	if (opt_T1auto) {
+		/* Start tuning at a different voltage depending on tuning
+		 * strategy. */
+		if (opt_T1_factory)
+			opt_T1Vol[chain_id] = TUNE_VOLT_START_FAC;
+		else if (opt_T1_performance)
+			opt_T1Vol[chain_id] = TUNE_VOLT_START_PER;
+		else if (opt_T1_efficient)
+			opt_T1Vol[chain_id] = TUNE_VOLT_START_EFF;
+		else
+			opt_T1Vol[chain_id] = TUNE_VOLT_START_BAL;
+	}
 
-	if (!t1_set_pll(t1, ADDR_BROADCAST, 0, pll_to_setvid))
+	pll_lv_to_setspi = T1_ConfigT1PLLClock(T1_PLL_SETSPI);
+	assert(pll_lv_to_setspi < idxpll);
+	if (!t1_set_pll(t1, CMD_ADDR_BROADCAST, pll_lv_to_setspi))
 		return false;
+
+	/* Using 390K spi speed at first and raising to 1.5M at 310M PLL
+	 * to avoid spi failure on 150M PLL */
+	applog(LOG_NOTICE, "chain%d: spi speed set to 1.5M", chain_id);
+	mcompat_set_spi_speed(chain_id, SPI_SPEED_1562K);
+	cgsleep_ms(10);
+
+	pll_lv_to_setvid = T1_ConfigT1PLLClock(T1_PLL_SETVID);
+	assert(pll_lv_to_setvid < idxpll);
+	if (!t1_set_pll(t1, CMD_ADDR_BROADCAST, pll_lv_to_setvid))
+		return false;
+
 	/* Set voltage down at this point to avoid massive power draw as we
 	 * increase frequency */
 	if (!opt_T1auto && opt_T1VID[chain_id]) {
+		/* If opt_T1VID values are set in non-auto mode, we use those
+		 * from the config. */
 		mcompat_set_vid_by_step(chain_id, t1->iVid, opt_T1VID[chain_id]);
 		t1->iVid = opt_T1VID[chain_id];
-	} else
-		t1->iVid = mcompat_find_chain_vid(chain_id, t1->num_active_chips, STARTUP_VID,
-					  CHIP_VOLT_MAX);
+	} else {
+		t1->iVid = mcompat_find_chain_vid(chain_id, t1->num_active_chips,
+						  STARTUP_VID, opt_T1Vol[chain_id]);
+		/* Interrupt startup process on finding vid failure */
+		if (t1->iVid == -1)
+			return false;
+	}
 
-	if (!t1_set_pll(t1, ADDR_BROADCAST, pll_to_setvid, idxpll))
+	if (!t1_set_pll(t1, CMD_ADDR_BROADCAST, idxpll))
 		return false;
+
 	/* Now fine tune voltage to the target level as voltage will have
 	 * changed due to changing frequency */
-	if (opt_T1auto || !opt_T1VID[chain_id])
+//	if (opt_T1auto || !opt_T1VID[chain_id]) {
 		t1->iVid = mcompat_find_chain_vid(chain_id, t1->num_active_chips,
 						  t1->iVid, opt_T1Vol[chain_id]);
+		/* Interrupt startup process on finding vid failure */
+		if (t1->iVid == -1)
+			return false;
+//	}
+
+	/* Read chip voltages */
+//	cgsleep_ms(3000);
+	get_voltages(t1);
+	applog(LOG_NOTICE, "chain%d: volt = %.1f, vid = %d after calibration", chain_id,
+	       s_reg_ctrl.average_vol[chain_id], t1->iVid);
 
 	return true;
 }
@@ -231,7 +291,8 @@ static bool prechain_detect(struct T1_chain *t1, int idxpll)
 static int chain_detect(struct T1_chain *t1)
 {
 	int cid = t1->chain_id;
-	uint8_t n_chips = mcompat_cmd_bist_start(cid, ADDR_BROADCAST);
+	uint8_t n_chips = mcompat_cmd_bist_start(cid, CMD_ADDR_BROADCAST);
+
 	if (unlikely(n_chips == 0 || n_chips > MAX_CHIP_NUM)){
 		write_miner_ageing_status(AGEING_BIST_START_FAILED);
 		return 0;
@@ -241,7 +302,7 @@ static int chain_detect(struct T1_chain *t1)
 
 	cgsleep_ms(10);
 /*
-	if (!mcompat_cmd_bist_collect(cid, ADDR_BROADCAST))
+	if (!mcompat_cmd_bist_collect(cid, CMD_ADDR_BROADCAST))
 	{
 		applog(LOG_WARNING, "bist collect fail");
 		return 0;
@@ -262,11 +323,12 @@ static struct T1_chain *pre_init_T1_chain(int chain_id)
 
 	applog(LOG_INFO, "pre %d: T1 init chain", t1->chain_id);
 
-	//spi speed : 1.5625M
-	mcompat_set_spi_speed(chain_id, SPI_SPEED_1562K);
+	//spi speed init
+	applog(LOG_NOTICE, "chain%d: spi speed set to 390K", chain_id);
+	mcompat_set_spi_speed(chain_id, T1_SPI_SPEED_DEF);
 	cgsleep_ms(10);
 
-	if (!dm_cmd_resetall(chain_id, ADDR_BROADCAST, buffer)) {
+	if (!dm_cmd_resetall(chain_id, CMD_ADDR_BROADCAST, buffer)) {
 		applog(LOG_ERR, "failed to reset chain %d!", chain_id);
 		goto failure;
 	}
@@ -307,7 +369,7 @@ static struct T1_chain *pre_init_T1_chain(int chain_id)
 		t1->num_chips > T1_config_options.override_chip_num) {
 		t1->num_active_chips = T1_config_options.override_chip_num;
 		applog(LOG_WARNING, "%d: limiting chain to %d chips",
-		 t1->chain_id, t1->num_active_chips);
+		       t1->chain_id, t1->num_active_chips);
 	}
 
 	t1->chips = cgcalloc(t1->num_active_chips, sizeof(struct T1_chip));
@@ -316,98 +378,6 @@ static struct T1_chain *pre_init_T1_chain(int chain_id)
 failure:
 	exit_T1_chain(t1);
 	return NULL;
-}
-
-static void get_voltages(struct T1_chain *t1)
-{
-	int i;
-
-	//configure for vsensor
-	mcompat_configure_tvsensor(t1->chain_id, ADDR_BROADCAST, 0);
-	for (i = 0; i < t1->num_active_chips; i++)
-		dragonmint_check_voltage(t1, i+1, &s_reg_ctrl);
-
-	//configure for tsensor
-	mcompat_configure_tvsensor(t1->chain_id, ADDR_BROADCAST, 1);
-
-	dragonmint_get_voltage_stats(t1, &s_reg_ctrl);
-}
-
-/* Check the chip is +/-5mV from the average for the chain */
-static bool balance_voltages(struct T1_chain *t1, bool all)
-{
-	int i, avg_vol, cid = t1->chain_id;
-	struct T1_chip *chip;
-	bool balanced;
-
-	get_voltages(t1);
-	avg_vol = s_reg_ctrl.average_vol[cid];
-
-	/* Skip */
-	goto out;
-
-	/* Adjust high voltages down if possible */
-	do {
-		balanced = true;
-		for (i = 1; i < t1->num_active_chips; i++) {
-
-			chip = &t1->chips[i - 1];
-			if (chip->nVol > avg_vol + 5) {
-				/* Voltage is high, increase frequency if we can to
-				 * increase current draw and decrease voltage. */
-				if (chip->pll < T1_PLL_TUNE_MAX) {
-					balanced = false;
-					++chip->pll;
-					applog(LOG_NOTICE, "T1 %d chip %d increasing PLL to %d for high voltage %d",
-					       cid, i, chip->pll, chip->nVol);
-					T1_SetT1PLLClock(t1, chip->pll, i);
-					get_voltages(t1);
-					avg_vol = s_reg_ctrl.average_vol[cid];
-					if (!all)
-						return false;
-					continue;
-				}
-			}
-		}
-	} while (!balanced);
-#if 0
-	/* Alas turning frequency down does not appear to increase voltage so
-	 * comment it out. */
-	do {
-		balanced = true;
-		for (i = 1; i < t1->num_active_chips; i++) {
-			int max;
-
-			chip = &t1->chips[i - 1];
-			chip1 = &t1->chips[i];
-			chip2 = &t1->chips[i + 1];
-			max = MAX(chip->nVol, chip1->nVol);
-			max = MAX(max, chip2->nVol);
-			if (max < avg_vol - 5) {
-				/* Vice versa */
-				if (chip->pll > T1_PLL_TUNE_MIN) {
-					balanced = false;
-					chip2->pll = chip1->pll = --chip->pll;
-					applog(LOG_NOTICE, "T1 %d chip %d decreasing PLL to %d for low voltage %d",
-					       cid, i, chip->pll, max);
-					T1_SetT1PLLClock(t1, chip->pll, i);
-					T1_SetT1PLLClock(t1, chip1->pll, i + 1);
-					T1_SetT1PLLClock(t1, chip2->pll, i + 2);
-					get_voltages(t1);
-					avg_vol = s_reg_ctrl.average_vol[cid];
-					if (!all)
-						return false;
-					continue;
-				}
-			}
-		}
-	} while (!balanced);
-#endif
-out:
-	t1->voltagebalanced = true;
-	applog(LOG_WARNING, "Chain %d Post Balance Voltage. Highest Vol:%8f, Average Vol:%8f, Lowest Vol:%8f.",
-	       cid, s_reg_ctrl.highest_vol[cid], s_reg_ctrl.average_vol[cid], s_reg_ctrl.lowest_vol[cid]);
-	return true;
 }
 
 static bool init_T1_chain(struct T1_chain *t1)
@@ -420,11 +390,12 @@ static bool init_T1_chain(struct T1_chain *t1)
 
 	applog(LOG_INFO, "%d: T1 init chain", chain_id);
 
+	applog(LOG_NOTICE, "chain%d: spi speed set to 6.25M", chain_id);
 	mcompat_set_spi_speed(chain_id, SPI_SPEED_6250K);
 	cgsleep_ms(1);
 
 #ifdef USE_BISTMASK
-	dm_cmd_resetbist(chain_id, ADDR_BROADCAST, reg);
+	dm_cmd_resetbist(chain_id, CMD_ADDR_BROADCAST, reg);
 	//cgsleep_ms(120);
 	sleep(1);
 
@@ -432,7 +403,7 @@ static bool init_T1_chain(struct T1_chain *t1)
 	mcompat_cmd_read_register(chain_id, 0x01, reg, REG_LENGTH);
 	memcpy(src_reg, reg, REG_LENGTH);
 	src_reg[7] = src_reg[7] | 0x10;
-	mcompat_cmd_write_register(chain_id, ADDR_BROADCAST, src_reg, REG_LENGTH);
+	mcompat_cmd_write_register(chain_id, CMD_ADDR_BROADCAST, src_reg, REG_LENGTH);
 	cgsleep_us(200);
 #endif
 
@@ -446,42 +417,25 @@ static bool init_T1_chain(struct T1_chain *t1)
 		goto failure;
 	}
 
-	/* Copy chain pll settings to every chip */
-	for (i = 0; i < t1->num_chips; i++) {
-		struct T1_chip *chip = &t1->chips[i];
-
-		chip->pll = t1->pll;
-	}
-
-	if (!mcompat_cmd_bist_fix(chain_id, ADDR_BROADCAST)) {
+	if (!mcompat_cmd_bist_fix(chain_id, CMD_ADDR_BROADCAST)) {
 		write_miner_ageing_status(AGEING_BIST_FIX_FAILED);
 		goto failure;
 	}
 
 	cgsleep_us(200);
-	//configure for vsensor
-	mcompat_configure_tvsensor(chain_id, ADDR_BROADCAST, 0);
 
-	for (i = 0; i < t1->num_active_chips; i++)
-	{
-		dragonmint_check_voltage(t1, i+1, &s_reg_ctrl);
-	}
-
-	//configure for tsensor
-	mcompat_configure_tvsensor(chain_id, ADDR_BROADCAST, 1);
-
-	dragonmint_get_voltage_stats(t1, &s_reg_ctrl);
+#if 0
 	sprintf(volShowLog[chain_id], "+   %2d  |  %8f  |  %8f  |  %8f  |",chain_id,   \
 	s_reg_ctrl.highest_vol[chain_id],s_reg_ctrl.average_vol[chain_id],s_reg_ctrl.lowest_vol[chain_id]);
 	dragonmint_log_record(chain_id, volShowLog[chain_id], strlen(volShowLog[0]));
+#endif
 	applog(LOG_WARNING, 
 		"Chain %d Voltage information. Highest Vol:%.0f, Average Vol:%.0f, Lowest Vol:%.0f",
 		chain_id, s_reg_ctrl.highest_vol[chain_id], s_reg_ctrl.average_vol[chain_id],
 		s_reg_ctrl.lowest_vol[chain_id]);
 
-	for (i = 0; i < t1->num_active_chips; i++) {
-        check_chip(t1, i);
-	}
+	for (i = 0; i < t1->num_active_chips; i++)
+		check_chip(t1, i);
 
 	applog(LOG_WARNING, "%d: found %d chips with total %d active cores",
 	       chain_id, t1->num_active_chips, t1->num_cores);
@@ -489,20 +443,17 @@ static bool init_T1_chain(struct T1_chain *t1)
 	INIT_LIST_HEAD(&t1->active_wq.head);
 
 	if (!opt_T1auto)
-		balance_voltages(t1, true); // Ignore return value
+		t1->VidOptimal = t1->pllOptimal = true;
+	else if (opt_T1_factory)
+		applog(LOG_NOTICE, "T1 chain %d applies factory tuning scheme", chain_id);
+	else
+		applog(LOG_NOTICE, "T1 chain %d applies ck tuning scheme", chain_id);
 
-	return t1;
+	return true;
 
 failure:
 	exit_T1_chain(t1);
-	return NULL;
-}
-
-static bool dragonmint_preinit(int chain_id)
-{
-	mcompat_cfg_tsadc_divider(chain_id, 120);
-
-	return prechain_detect(chain[chain_id], T1Pll[chain_id]);
+	return false;
 }
 
 /* Asynchronous work generation since get_work is a blocking function */
@@ -533,6 +484,7 @@ static void *T1_work_thread(void *arg)
 static bool detect_T1_chain(void)
 {
 	int i, retries, chain_num = 0, chip_num = 0, iPll;
+	c_temp_cfg tmp_cfg;
 
 	applog(LOG_NOTICE, "T1: checking T1 chain");
 
@@ -549,17 +501,17 @@ static bool detect_T1_chain(void)
 
 	/* Go back and try chains that have failed after cycling through all of
 	 * them. */
-	for (retries = 0; retries < 3; retries++) {
+	for (retries = 1; retries <= 12; retries++) {
 		for (i = 0; i < MAX_CHAIN_NUM; i++) {
 			if (chain_plug[i] != 1)
 				continue;
 			if (chain[i])
 				continue;
-			/* Power down first */
-			applog(LOG_NOTICE, "chain%d: power down", i);
-			mcompat_chain_power_down(i);
-			sleep(3);
-			/* Try different power-on modes */
+
+			if (g_vid_type == MCOMPAT_LIB_VID_I2C_TYPE)
+				t1_i2c_feed_watchdog(true);
+
+			/* Try different power-on modes 3 times each */
 			if (chain_encore_flag[i] == 0) {
 				applog(LOG_NOTICE, "chain%d: encore first mode", i);
 				mcompat_set_reset(i, 1);
@@ -602,16 +554,29 @@ static bool detect_T1_chain(void)
 				mcompat_set_power_en(i, 1);
 				sleep(1);
 				mcompat_set_reset(i, 1);
-				sleep(1);
+//				sleep(1);
 				mcompat_set_start_en(i, 1);
 				sleep(1);
 			}
+
+			if (g_vid_type == MCOMPAT_LIB_VID_I2C_TYPE)
+				t1_i2c_feed_watchdog(true);
+
 			/* pre-init chain */
-			if ((chain[i] = pre_init_T1_chain(i))) {
-				total_chains++;
+			if (chain[i] = pre_init_T1_chain(i)) {
 				chain_flag[i] = 1;
 				if (chain[i]->num_chips > chip_num)
 					chip_num = chain[i]->num_chips;
+			} else {
+				/* Power down before next startup */
+				applog(LOG_NOTICE, "chain%d: power down", i);
+				mcompat_chain_power_down(i);
+				sleep(3);
+				if (!(retries % 3)) {
+					/* After 3 retries, try another encore flag */
+					if (++chain_encore_flag[i] > 4)
+						chain_encore_flag[i] = 0;
+				}
 			}
 		}
 	}
@@ -626,26 +591,23 @@ static bool detect_T1_chain(void)
 			continue;
 		if (chain[i] == NULL){
 			applog(LOG_ERR, "init %d T1 chain fail", i);
-			encore_flag[i] = 1;
+			continue;
 		}
 
 		// re-config spi speed after platform init
-		mcompat_set_spi_speed(i, SPI_SPEED_1562K);
+		mcompat_set_spi_speed(i, T1_SPI_SPEED_DEF);
 		cgsleep_ms(10);
+
+		mcompat_cfg_tsadc_divider(i, PLL_Clk_12Mhz[0].speedMHz);
 	}
 
-	sleep(5);
+	sleep(3);
 
 	// init temp ctrl
-	c_temp_cfg tmp_cfg;
 	dm_tempctrl_get_defcfg(&tmp_cfg);
 	/* Set initial target temperature lower for more reliable startup */
 	tmp_cfg.tmp_target = T1_TEMP_TARGET_INIT;	// target temperature
-	tmp_cfg.tmp_thr_hi = 95;		// high temperature threshold
-	tmp_cfg.tmp_thr_pd = 105;		// chain power down temperature
-	tmp_cfg.tmp_exp_time = 2000;	// update temperature once 2 seconds
 	dm_tempctrl_init(&tmp_cfg);
-//	dm_tempctrl_init(NULL); 		// using default cfg
 
 	// start fan ctrl thread
 	c_fan_cfg fan_cfg;
@@ -660,22 +622,19 @@ static bool detect_T1_chain(void)
 	for(i = 0; i < MAX_CHAIN_NUM; i++) {
 		if (chain_flag[i] != 1)
 			continue;
-		if (!dragonmint_preinit(i)) {
+		if (!prechain_detect(chain[i], T1Pll[i])) {
 			chain_flag[i] = 0;
-			encore_flag[i] = 1;
 			exit_T1_chain(chain[i]);
 		}
 	}
 
 	for(i = 0; i < MAX_CHAIN_NUM; i++) {
-		if (chain_flag[i] != 1){
+		if (chain_flag[i] != 1)
 			continue;
-		}
-		if (!init_T1_chain(chain[i]))
-		{
+
+		if (!init_T1_chain(chain[i])) {
 			applog(LOG_ERR, "init %d T1 chain fail", i);
 			chain_flag[i] = 0;
-			encore_flag[i] = 1;
 			continue;
 		}
 	}
@@ -688,13 +647,15 @@ static bool detect_T1_chain(void)
 		if (chain_flag[i] != 1)
 			continue;
 
+		total_chains++;
 		cgpu = cgcalloc(sizeof(*cgpu), 1);
 		cgpu->drv = &dragonmintT1_drv;
 		cgpu->name = "DragonmintT1.SingleChain";
 		cgpu->threads = 1;
 		cgpu->chainNum = i;
-
 		cgpu->device_data = t1 = chain[i];
+		cgtime(&cgpu->dev_start_tv);
+		t1->lastshare = cgpu->dev_start_tv.tv_sec;
 
 		iPll = T1Pll[i];
 
@@ -703,10 +664,10 @@ static bool detect_T1_chain(void)
 		} else {
 			cgpu->mhs_av = 0;
 			chain_flag[i] = 0;
-			encore_flag[i] = 1;
 		}
 
 		chain[i]->cgpu = cgpu;
+		cgpu->device_id = i;
 		add_cgpu(cgpu);
 
 		mcompat_set_led(i, LED_ON);
@@ -775,7 +736,7 @@ void T1_detect(bool hotplug)
 	// FIXME: get correct hwver and chain num to init platform
 	sys_platform_init(PLATFORM_ZYNQ_HUB_G19, MCOMPAT_LIB_MINER_TYPE_T1, MAX_CHAIN_NUM, MAX_CHIP_NUM);
 
-    applog(LOG_NOTICE, "vid type detected: %d", misc_get_vid_type());
+	applog(LOG_NOTICE, "vid type detected: %d", g_vid_type);
 
 	// set fan speed high to get to a lower startup temperature
 	dm_fanctrl_set_fan_speed(T1_FANSPEED_INIT);
@@ -784,15 +745,11 @@ void T1_detect(bool hotplug)
 	for (i = 0; i < MAX_CHAIN_NUM; i++)
 		dragonmint_miner_get_encore_flag(i);
 
-	for (i = MAX_CHAIN_NUM - 1; i >= 0; i--)
-	{
-		if (mcompat_get_plug(i) == 0)
-		{
+	for (i = MAX_CHAIN_NUM - 1; i >= 0; i--) {
+		if (mcompat_get_plug(i) == 0) {
 			chain_plug[i] = 1;
 			applog(LOG_INFO, "chain:%d the plat is inserted", i);
-		}
-		else
-		{
+		} else {
 			applog(LOG_INFO, "chain:%d the plat is not inserted", i);
 			write_miner_ageing_status(AGEING_PLUG_STATUS_ERROR);
 		}
@@ -802,11 +759,11 @@ void T1_detect(bool hotplug)
 	}
 
 	sleep(3);	// wait for powerdown done
-
+#if 0
 	/* If hardware version is g19, continue init cgminer. Else power off*/
 	if (HARDWARE_VERSION_G19 == g_hwver) {
 		applog(LOG_INFO, "The hardware version is G19");
-		for(i = 0; i < MAX_CHAIN_NUM; i++) {
+		for (i = 0; i < MAX_CHAIN_NUM; i++) {
 			if (chain_plug[i] != 1)
 				continue;
 
@@ -818,13 +775,20 @@ void T1_detect(bool hotplug)
 		applog(LOG_INFO, "The hardware version is G9");
 		mcompat_set_vid(0, STARTUP_VID);
 	} else {
-		for(i = 0; i < MAX_CHAIN_NUM; i++)
-		{
+		for(i = 0; i < MAX_CHAIN_NUM; i++) {
 			applog(LOG_ERR, "Unknown hwver, chain%d power down", i);
 			mcompat_chain_power_down(i);
 		}
 		write_miner_ageing_status(AGEING_HW_VERSION_ERROR);
 		return;
+	}
+#endif
+	for (i = 0; i < MAX_CHAIN_NUM; i++) {
+		if (chain_plug[i] != 1)
+			continue;
+
+		/* Sets initial voltage to very high to get chips initialised. */
+		mcompat_set_vid(i, STARTUP_VID);
 	}
 
 	// update time
@@ -837,7 +801,7 @@ void T1_detect(bool hotplug)
 	}
 
 	for(i = 0; i < MAX_CHAIN_NUM; ++i) {
-		int pll;
+		int pll = DEFAULT_PLL;
 
 		/* Tune voltage to highest frequency in Performance mode, and
 		 * lowest frequency in efficient mode. */
@@ -846,38 +810,24 @@ void T1_detect(bool hotplug)
 				pll = MAX_PLL;
 			else if (opt_T1_efficient)
 				pll = MIN_PLL;
-			else
-				pll = DEFAULT_PLL;
 		} else
 			pll = opt_T1Pll[i];
 		T1Pll[i] = T1_ConfigT1PLLClock(pll);
 	}
 
-	if (opt_T1_efficient) {
-		/* Can sacrifice up to 1.4% hashrate for given power consumption
-		 * rise. */
-		vidscale = 1.014;
-		/* Must have at least 0.9% rise to be worth the extra power consumption. */
-		pllscale = 0.991;
-	}
-
-	if (detect_T1_chain())
-	{
-		dragonmint_miner_init_retry();
-
+	if (detect_T1_chain()) {
+		if (g_vid_type == MCOMPAT_LIB_VID_I2C_TYPE)
+			set_timeout_on_i2c(30);
 		applog(LOG_WARNING, "T1 detect finish");
-		return;
 	}
-	else
-	{
-		dragonmint_miner_init_retry();
-	}
+	dragonmint_miner_encore_save();
 }
 
 #define VOLTAGE_UPDATE_INT  121
-#define WRITE_CONFG_TIME  60
+#define WRITE_CONFIG_TIME   60
 #define CHECK_DISABLE_TIME  59
 
+#if 0
 char szShowLog[MAX_CHAIN_NUM][MAX_CHIP_NUM][256] = {0};
 #define  LOG_FILE_PREFIX "/tmp/log/analys"
 
@@ -929,39 +879,6 @@ void dragonmint_log_print(int cid, void* log, int len)
 	fflush(fd);
 	fclose(fd);
 }
-
-#if 0
-/* Throttle an entire chain if it's overheating */
-static void T1_throttle(struct T1_chain *t1)
-{
-	int i;
-
-	if (t1->pll <= T1_PLL_MIN)
-		return;
-	t1->pll--;
-	T1_SetT1PLLClock(t1, t1->pll, 0);
-	for (i = 0; i < t1->num_active_chips; i++)
-		t1->chips[i].pll = t1->pll;
-	t1->throttle = false;
-	applog(LOG_WARNING, "Throttling T1 %d to PLL %d due to overheat", t1->chain_id,
-	       t1->pll);
-}
-
-/* Raise a chain back to its baseline pll only once temperature is optimal */
-static void T1_raise(struct T1_chain *t1)
-{
-	int i;
-
-	/* We've already checked that t1->pll < t1->base_pll */
-	t1->pll++;
-	T1_SetT1PLLClock(t1, t1->pll, 0);
-	for (i = 0; i < t1->num_active_chips; i++)
-		t1->chips[i].pll = t1->pll;
-	applog(LOG_NOTICE, "Returning T1 %d to PLL %d due to safe temperature",
-	       t1->chain_id, t1->pll);
-}
-
-#define T1_THROTTLED(t1) ((t1)->pll < (t1)->base_pll)
 #endif
 
 /* Invalidate all statistics during buffer underruns and while hardware isn't
@@ -969,19 +886,13 @@ static void T1_raise(struct T1_chain *t1)
 static void reset_tune(struct T1_chain *t1)
 {
 	struct timeval now;
-	int i;
 
 	cgtime(&now);
 	copy_time(&t1->cycle_start, &now);
 	t1->cycles = 0;
-
-	for (i = 0; i < t1->num_active_chips; i++) {
-		struct T1_chip *chip;
-
-		chip = &t1->chips[i];
-		copy_time(&chip->cycle_start, &now);
-		chip->cycles = 0;
-	}
+	/* Reset last share time since the hardware could genuinely not be
+	 * able to generate shares during extended underruns. */
+	t1->lastshare = now.tv_sec;
 }
 
 static void T1_set_optimal_vid(struct T1_chain *t1, int cid)
@@ -989,13 +900,20 @@ static void T1_set_optimal_vid(struct T1_chain *t1, int cid)
 	double best = 0, product[T1_VID_TUNE_RANGE] = {};
 	int i, vid = t1->iVid;
 
-	for (i = 0; i < T1_VID_TUNE_RANGE; i++)
-		product[i] = t1->vidproduct[i] * pow(vidscale, i);
+	for (i = 0; i < T1_VID_TUNE_RANGE; i++) {
+		product[i] = t1->vidproduct[i];
+		/* In efficient mode divide by the square of the voltage */
+		if (opt_T1_efficient && t1->vidvol[i])
+			product[i] /= (double)(t1->vidvol[i] * t1->vidvol[i]);
+	}
 
 	for (i = 0; i < T1_VID_TUNE_RANGE; i++) {
+		if (!t1->vidproduct[i])
+			continue;
 		applog(LOG_ERR, "vid%d: product=%.5f, hwerr=%.5f", 
 			i, t1->vidproduct[i], t1->vidhwerr[i]);
-		if (!best || (product[i] >= best && t1->vidhwerr[i] < 0.2)) {
+		/* Allow up to 1% drop for the sake of lower voltage */
+		if (!best || (product[i] > best * 0.99 && t1->vidhwerr[i] < 0.2)) {
 			best = product[i];
 			vid = i;
 		}
@@ -1038,10 +956,16 @@ static void T1_set_optimal_pll(struct T1_chain *t1, int cid)
 	double best = 0, product[T1_PLL_TUNE_RANGE] = {};
 	int i, pll = t1->pll, best_offset = 0;
 
-	for (i = 0; i < T1_PLL_TUNE_RANGE; i++)
-		product[i] = t1->pllproduct[i] * pow(pllscale, i);
+	for (i = 0; i < T1_PLL_TUNE_RANGE; i++) {
+		product[i] = t1->pllproduct[i];
+		/* In efficient mode divide by the frequency */
+		if (opt_T1_efficient)
+			product[i] /= (double)PLL_Clk_12Mhz[i + T1_PLL_TUNE_MIN].speedMHz;
+	}
 
 	for (i = 0; i < T1_PLL_TUNE_RANGE; i++) {
+		if (!t1->pllproduct[i])
+			continue;
 		applog(LOG_ERR, "pll%d: product=%.5f, hwerr=%.5f", 
 			i + T1_PLL_TUNE_MIN, t1->pllproduct[i], t1->pllhwerr[i]);
 		if (!best || (product[i] > best && t1->pllhwerr[i] < 0.2)) {
@@ -1052,10 +976,10 @@ static void T1_set_optimal_pll(struct T1_chain *t1, int cid)
 		t1->pllproduct[i] = 0;
 	}
 
-	t1->optimalPll = pll;
 	t1->pllOptimal = true;
 
-	t1_set_pll(t1, ADDR_BROADCAST, t1->pll, pll);
+	t1_set_pll(t1, CMD_ADDR_BROADCAST, pll);
+	t1->base_pll = t1->pll;
 
 	/* Set opt_T1Pll for saving to config file */
 	opt_T1Pll[cid] = PLL_Clk_12Mhz[t1->pll].speedMHz;
@@ -1095,14 +1019,12 @@ static void T1_save_config(void)
 	fclose(fcfg);
 }
 
-static void T1_tune_complete(struct T1_chain *t1, int cid, struct cgpu_info *cgpu)
+static void T1_tune_complete(struct T1_chain *t1, int cid)
 {
 	int i;
 
 	applog(LOG_WARNING, "T1 %d tuning complete, optimal VID %d PLL %d", cid,
 	       t1->iVid, t1->pll);
-	/* Increase diff once tuning is over to decrease bus load */
-	cgpu->drv->max_diff = 1024;
 	t1->sampling = false;
 	/* Reset hw error count to ignore noise during tuning. */
 	for(i = 0; i < t1->num_active_chips; ++i)
@@ -1119,28 +1041,18 @@ static void T1_tune_complete(struct T1_chain *t1, int cid, struct cgpu_info *cgp
 	zero_stats();
 }
 
-static void T1_tune(struct T1_chain *t1, int cid, struct cgpu_info *cgpu)
+static void T1_tune(struct T1_chain *t1, int cid)
 {
 	double product, tdiff, best, hw_rate;
 	int offset, i, hwerr, hw_diff;
 	struct timeval now;
 
 	cgtime(&now);
-#if 0
-	/* TODO to be enabled when checked functioning properly. */
-	if (t1->health_start)
-		goto health_check;
-#endif
-	/* Voltage balancing is the last step so once this is done no more
-	 * tuning is needed. */
-	if (t1->voltagebalanced)
-		return;
 
 	if (t1->pllOptimal)
-		goto balance_voltage;
+		return;
 
-	if (unlikely(!t1->cycle_start.tv_sec || cgpu->drv->max_diff > 129)) {
-		cgpu->drv->max_diff = 129;
+	if (unlikely(!t1->cycle_start.tv_sec)) {
 		copy_time(&t1->cycle_start, &now);
 		t1->cycles = 0;
 		return;
@@ -1177,12 +1089,19 @@ static void T1_tune(struct T1_chain *t1, int cid, struct cgpu_info *cgpu)
 	best = T1_best_vid_product(t1);
 	t1->vidproduct[t1->iVid] = product;
 	t1->vidhwerr[t1->iVid] = hw_rate;
+	/* Plenty of time has passed since we set this VID so reading the
+	 * voltage will be accurate here */
+	get_voltages(t1);
+	t1->vidvol[t1->iVid] = s_reg_ctrl.average_vol[cid];
+
 	/* Don't keep going lower voltage in Performance mode if there's been
 	 * a large drop in product as any further may be unstable */
 	if (t1->iVid < T1_VID_MAX && (!opt_T1_performance || product > best * 0.9)) {
+		/* We don't need great accuracy here so no need to delay after
+		 * setting VID */
 		mcompat_set_vid(cid, ++t1->iVid);
 		get_voltages(t1);
-		if (s_reg_ctrl.average_vol[cid] > TUNE_VOLT_MIN) {
+		if (s_reg_ctrl.average_vol[cid] > TUNE_VOLT_STOP) {
 			applog(LOG_NOTICE, "Chain% d testing iVid %d avg voltage %.0f",
 			       cid, t1->iVid, s_reg_ctrl.average_vol[cid]);
 			return;
@@ -1203,11 +1122,14 @@ tune_freq:
 	if (t1->pll < T1_PLL_TUNE_MAX && product > best) {
 		/* Only keep increasing frequency if product has been
 		 * increasing. */
-		applog(LOG_NOTICE, "Chain %d testing pll %d", cid, ++t1->pll);
+		t1->base_pll = ++t1->pll;
+		applog(LOG_NOTICE, "Chain %d testing pll %d", cid, t1->pll);
 		T1_SetT1PLLClock(t1, t1->pll, 0);
-		if (!opt_T1_efficient && t1->iVid > T1_VID_MIN) {
+		if (t1->iVid > T1_VID_MIN) {
+			/* Vid was set a long time ago so it should be
+			 * accurate to read voltages. */
 			get_voltages(t1);
-			if (s_reg_ctrl.average_vol[cid] < t1->optimal_vol) {
+			if (s_reg_ctrl.average_vol[cid] < t1->optimal_vol - 2) {
 				applog(LOG_WARNING, "Chain %d dropping VID to %d due to PLL %d lowering voltage to %.0f",
 				       cid, --t1->iVid, t1->pll, s_reg_ctrl.average_vol[cid]);
 				mcompat_set_vid(cid, t1->iVid);
@@ -1222,91 +1144,234 @@ tune_freq:
 	applog(LOG_WARNING, "Chain %d optimal pll set to %d Mhz",
 	       cid, PLL_Clk_12Mhz[t1->pll].speedMHz);
 
-balance_voltage:
-	if (balance_voltages(t1, false))
-		T1_tune_complete(t1, cid, cgpu);
-	return;
-#if 0
-health_check:
-	/* Check vid and pll either side of current optimal to see if conditions
-	 * have changed every hour. */
-	if (now.tv_sec - t1->health_start < 3600)
+	T1_tune_complete(t1, cid);
+}
+
+/*******************************************************************************
+ * factory tuning start
+ *******************************************************************************/
+static void T1_fac_set_optimal_vid(struct T1_chain *t1)
+{
+	int i, vid = t1->iVid;
+	double max_product = 0;
+	double hw_rate, min_rate = 0.2;	// result which makes hw rate > 20% is ignored
+	bool found = false;
+
+	// If product difference less than 5%, choose the vid which makes minimal power-consuming
+	double best = T1_best_vid_product(t1) * 0.95;
+	for (i = 0; i < T1_VID_TUNE_RANGE; i++) {
+		applog(LOG_ERR, "vid%d: volt=%.1f, product=%.5f, hwerr=%.5f",
+			T1_VID_MIN + i, t1->vidvol[i], t1->vidproduct[i], t1->vidhwerr[i]);
+
+		if (t1->vidproduct[i] > 0.0000001)
+			hw_rate = t1->vidhwerr[i] / (t1->vidhwerr[i] + t1->vidproduct[i]);
+		else
+			hw_rate = 1.0;
+		if (hw_rate < min_rate && t1->vidproduct[i] > best) {
+			vid = T1_VID_MIN + i;
+			found = true;
+		}
+	}
+
+	// Find vid which makes minimal hw_error rate
+	if (!found) {
+		for (i = 0; i < T1_VID_TUNE_RANGE; i++) {
+			if (t1->vidhwerr[i] < 0.0005)
+				t1->vidhwerr[i] = 0.0005;
+			if (t1->vidproduct[i] > 0.0000001)
+				hw_rate = t1->vidhwerr[i] / (t1->vidhwerr[i] + t1->vidproduct[i]);
+			else
+				hw_rate = 1.0;
+			if (hw_rate < min_rate) {
+				min_rate = hw_rate;
+				vid = T1_VID_MIN + i;
+				found = true;
+			}
+		}
+	}
+
+	// Select maximum product if none of vids makes 20% or lower hw_rate
+	if (!found) {
+		for (i = 0; i < T1_VID_TUNE_RANGE; i++) {
+			// '>=' ensures a lower vid result for the same product
+			if (t1->vidproduct[i] >= max_product) {
+				max_product = t1->vidproduct[i];
+				vid = T1_VID_MIN + i;
+			}
+			/* Reset values for clean reuse */
+			t1->vidproduct[i] = 0;
+		}
+	}
+
+	// Set to best vid first to avoid failure in reading voltages
+	mcompat_set_vid_by_step(t1->chain_id, t1->iVid, vid);
+	// Voltage calibration: set to best average voltage
+	t1->iVid = mcompat_find_chain_vid(
+		t1->chain_id, t1->num_active_chips, vid, t1->vidvol[vid - T1_VID_MIN]);
+	// Set opt_T1Vol for saving to config file
+	opt_T1VID[t1->chain_id] = t1->iVid;
+	opt_T1Vol[t1->chain_id] = t1->vidvol[vid - T1_VID_MIN];
+
+	t1->optimalVid = t1->iVid;
+	t1->VidOptimal = true;
+}
+
+static void T1_factory_tune(struct T1_chain *t1)
+{
+	int i, hw_cnt, hw_diff;
+	double hwerr;
+	double product, tdiff;
+	struct timeval now;
+	int cid = t1->chain_id;
+
+	if (t1->pllOptimal)
 		return;
-	if (cgpu->drv->max_diff > 129) {
-		/* Decrease diff again for sampling */
-		cgpu->drv->max_diff = 129;
-		reset_tune(t1);
-		t1->VidOptimal = false;
-		t1->pllOptimal = false;
+
+	cgtime(&now);
+
+	if (unlikely(!t1->cycle_start.tv_sec)) {
+		copy_time(&t1->cycle_start, &now);
+		t1->cycles = 0;
 		return;
 	}
+
+	tdiff = ms_tdiff(&now, &t1->cycle_start);
+
+	/* Bring the tuning out of endless loop after chain shutdown due to low voltage */
+	if (!t1->VidOptimal && tdiff > T1_CYCLES_CHAIN * 200)	// threshold is 0.005 hashes per ms
+	{
+		applog(LOG_NOTICE, "chain%d testing iVid %d timeout, resuming from low voltage",
+			cid, t1->iVid);
+		goto tune_volt_done;
+	}
+
 	if (t1->cycles < T1_CYCLES_CHAIN)
 		return;
 
-	tdiff = ms_tdiff(&now, &t1->cycle_start);
 	product = (double)t1->cycles / tdiff;
-	applog(LOG_NOTICE, "T1 %d cycles %d, iVid %d, pll %d, %.1fms product %f",
-	       cid, t1->cycles, t1->iVid, t1->pll, tdiff, product);
+
+	// hwerr stat.
+	hw_cnt = 0;
+	for(i = 0; i < t1->num_active_chips; ++i)
+		hw_cnt += t1->chips[i].hw_errors;
+	hw_diff = hw_cnt - t1->hw_errors;
+	t1->hw_errors = hw_cnt;
+	hwerr = (double) hw_diff / tdiff;
+
 	reset_tune(t1);
+
 	if (!t1->sampling) {
+		/* Discard the first lot of samples due to changing diff on
+		 * startup and possible init times invalidating data. */
 		t1->sampling = true;
-		if (t1->iVid > T1_VID_MIN && t1->iVid > t1->base_iVid) {
-			t1->iVid--;
-			mcompat_set_vid(cid, t1->iVid);
-		}
-		applog(LOG_NOTICE, "T1 %d health testing iVid %d", cid, t1->iVid);
 		return;
 	}
-	if (t1->pllOptimal)
-		goto balance_health;
 
 	if (t1->VidOptimal)
-		goto pll_health;
+		goto tune_freq;
+
+	applog(LOG_NOTICE,
+		   "chain%d hw %d, vid %d, pll %d, %.1fms product %f, hw %f",
+	       cid, hw_diff, t1->iVid, t1->pll, tdiff, product, hwerr);
 
 	t1->vidproduct[t1->iVid] = product;
-	if (t1->iVid < t1->optimalVid + 1 && t1->iVid < T1_VID_MAX) {
+	t1->vidhwerr[t1->iVid] = hwerr;
+	t1->vidvol[t1->iVid] = s_reg_ctrl.average_vol[cid];
+	if (t1->iVid < T1_VID_MAX) {
 		mcompat_set_vid(cid, ++t1->iVid);
+		cgsleep_ms(3000);
 		get_voltages(t1);
-		if (s_reg_ctrl.lowest_vol[cid] > CHIP_VOLT_MIN) {
-			applog(LOG_NOTICE, "T1 %d health testing iVid %d avg voltage %.0f",
-			       cid, t1->iVid, s_reg_ctrl.average_vol[cid]);
+		opt_T1Vol[cid] = s_reg_ctrl.average_vol[cid];
+		applog(LOG_NOTICE, "chain%d testing iVid %d Vavg %.0f Vmin %.0f",
+			   cid, t1->iVid, s_reg_ctrl.average_vol[cid], s_reg_ctrl.lowest_vol[cid]);
+		if (s_reg_ctrl.lowest_vol[cid] >= CHIP_VOLT_MIN
+			&& s_reg_ctrl.average_vol[cid] >= TUNE_VOLT_STOP)
 			return;
-		}
 	}
-	T1_set_optimal_vid(t1, cid);
-	applog(LOG_WARNING, "T1 %d healthy iVid set to %d, beginning freq health check",
-	       cid, t1->iVid);
 
-	/* We allow testing of lower than the initial pll unlike Vid since it
-	 * won't adversely affect voltage */
-	if (t1->pll > T1_PLL_TUNE_MIN)
-		t1->pll--;
-	applog(LOG_NOTICE, "T1 %d health testing pll %d", cid, t1->pll);
-	T1_SetT1PLLClock(t1, t1->pll, 0);
+tune_volt_done:
+	/* Now find the iVid that corresponds with highest product */
+	T1_fac_set_optimal_vid(t1);
+	cgsleep_ms(3000);
+	get_voltages(t1);	// update chip voltages
+	opt_T1Vol[cid] = s_reg_ctrl.average_vol[cid];
+	applog(LOG_NOTICE, "chain%d optimal iVid set to %d, Vavg %.0f Vmin %.0f",
+	       cid, t1->iVid, s_reg_ctrl.average_vol[cid], s_reg_ctrl.lowest_vol[cid]);
 	return;
 
-pll_health:
-	offset = t1->pll - T1_PLL_TUNE_MIN;
-	t1->pllproduct[offset] = product;
-	if (t1->pll < t1->optimalPll + 1 && t1->pll < T1_PLL_TUNE_MAX) {
-		applog(LOG_NOTICE, "T1 %d health testing pll %d", cid, ++t1->pll);
-		T1_SetT1PLLClock(t1, t1->pll, 0);
-		return;
-	}
-	T1_set_optimal_pll(t1, cid);
-	applog(LOG_WARNING, "T1 %d healthy pll set to %d Mhz, beginning voltage balancing",
-	       cid, PLL_Clk_12Mhz[t1->pll].speedMHz);
-
-balance_health:
-	if (balance_voltages(t1, false)) {
-		cgpu->drv->max_diff = 1024;
-		t1->sampling = false;
-		t1->health_start = now.tv_sec;
-	}
-#endif
+tune_freq:
+	/* Don't do pll tuning */
+	T1_tune_complete(t1, cid);
+	t1->pllOptimal = true;
 }
 
-#define MAX_NONCE_SLEEP 100
+/******************************************************************************
+ * factory tuning end
+ ******************************************************************************/
+#define MAX_NONCE_SLEEP		(100)
+#define T1_THROTTLE_INTERVAL	(5)
+#define T1_RAISE_INTERVAL	(15)
+
+static void t1_throttle(struct T1_chain *t1, int cid)
+{
+	time_t now;
+
+	/* Chain will have been shut down by the time we get to zero but it's
+	 * possible with complete fan failures. */
+	if (t1->pll <= T1_PLL_MIN)
+		return;
+
+	/* Only throttle further after 5 second intervals */
+	now = time(NULL);
+	if (now - t1->throttled < T1_THROTTLE_INTERVAL)
+		return;
+	t1->throttled = now;
+
+	applog(LOG_WARNING, "T1 %d Chain throttling to %d MHz for overheat!", cid ,
+	       PLL_Clk_12Mhz[--t1->pll].speedMHz);
+	T1_SetT1PLLClock(t1, t1->pll, 0);
+}
+
+static void t1_raise(struct T1_chain *t1, int cid)
+{
+	time_t now = time(NULL);
+
+	/* Same as throttling, but wait 15s before increasing frequency */
+	if (now - t1->throttled < T1_RAISE_INTERVAL)
+		return;
+	t1->throttled = now;
+
+	applog(LOG_WARNING, "T1 %d Chain increasing frequency to %d MHz from throttle due to cooldown",
+	       cid, PLL_Clk_12Mhz[++t1->pll].speedMHz);
+	T1_SetT1PLLClock(t1, t1->pll, 0);
+
+	/* If we're back to base pll then throttling has ceased */
+	if (t1->pll >= t1->base_pll) {
+		t1->throttled = 0;
+		/* Reset all the values in case we started throttling in the
+		 * middle of tuning, rendering all the values inval. */
+		reset_tune(t1);
+	}
+}
+
+#define MAX_CMD_FAILS		(0)
+#define MAX_CMD_RESETS		(50)
+
+static int g_cmd_fails[MAX_CHAIN_NUM];
+static int g_cmd_resets[MAX_CHAIN_NUM];
+
+static void T1_overheated_blinking(int cid)
+{
+	// block thread and blink led
+	while (42) {
+		mcompat_set_led(cid, LED_OFF);
+		cgsleep_ms(500);
+		mcompat_set_led(cid, LED_ON);
+		cgsleep_ms(500);
+	}
+}
+
+struct timeval s_print_time[MAX_CHAIN_NUM];
 
 static int64_t T1_scanwork(struct thr_info *thr)
 {
@@ -1320,14 +1385,34 @@ static int64_t T1_scanwork(struct thr_info *thr)
 	uint8_t job_id;
 	uint16_t micro_job_id;
 	uint8_t reg[REG_LENGTH] = {0};
-	bool autononce = true;
 	int timer_sleep = 10;
 	int slept = 0;
 	bool nononce = false;
+	int chain_temp_status;
+#ifdef USE_AUTONONCE
+	bool autononce = true;
+#endif
+	struct timeval now;
 
-	if ((t1->num_cores == 0) || (t1->num_cores > MAX_CORES)) {
+	if (unlikely((t1->num_cores == 0) || (t1->num_cores > MAX_CORES))) {
 		cgpu->deven = DEV_DISABLED;
 		return 0;
+	}
+
+	/* We start with low diff to speed up tuning and increase hashrate
+	 * resolution reported and then increase diff after an hour to decrease
+	 * load. */
+	cgtime(&now);
+	if (cgpu->drv->max_diff < T1_DIFF_RUN) {
+		int hours;
+
+		hours = tdiff(&now, &cgpu->dev_start_tv) / 3600;
+		if (hours > 8)
+			cgpu->drv->max_diff = T1_DIFF_RUN;
+		else if (hours > 4 && cgpu->drv->max_diff < T1_DIFF_4HR)
+			cgpu->drv->max_diff = T1_DIFF_4HR;
+		else if (hours > 1 && cgpu->drv->max_diff < T1_DIFF_1HR)
+			cgpu->drv->max_diff =T1_DIFF_1HR;
 	}
 
 	/* Spurious wakeups are harmless */
@@ -1350,6 +1435,7 @@ static int64_t T1_scanwork(struct thr_info *thr)
 			}
 			/* Disable any further sleeps */
 			timer_sleep = MAX_NONCE_SLEEP;
+#ifdef USE_AUTONONCE
 			if (autononce) {
 				/* Check once more after autononce is disabled
 				 * in case we just missed the last one */
@@ -1357,24 +1443,29 @@ static int64_t T1_scanwork(struct thr_info *thr)
 				autononce = false;
 				continue;
 			} else
+#endif
 				break;
 		}
 		nononce = false;
 		nonce = bswap_32(nonce);
-		if (chip_id < 1 || chip_id > t1->num_active_chips)
-		{
+		chip = &t1->chips[chip_id - 1];
+		if (nonce == chip->last_nonce) {
+			applog(LOG_INFO, "%d: chip %d: duplicate nonce.", cid, chip_id);
+			chip->dupes++;
+			continue;
+		}
+
+		if (chip_id < 1 || chip_id > t1->num_active_chips) {
 			applog(LOG_WARNING, "%d: wrong chip_id %d", cid, chip_id);
 			continue;
 		}
-		if (job_id < 1 || job_id > 4)
-		{
+		if (job_id < 1 || job_id > 4) {
 			applog(LOG_WARNING, "%d: chip %d: result has wrong ""job_id %d", cid, chip_id, job_id);
 			continue;
 		}
-		chip = &t1->chips[chip_id - 1];
+		chip->last_nonce = nonce;
 		work = chip->work[job_id - 1];
-		if (work == NULL)
-		{
+		if (work == NULL) {
 			/* already been flushed => stale */
 			applog(LOG_INFO, "%d: chip %d: stale nonce 0x%08x", cid, chip_id, nonce);
 			chip->stales++;
@@ -1383,8 +1474,7 @@ static int64_t T1_scanwork(struct thr_info *thr)
 		work->micro_job_id = micro_job_id;
 		memcpy(work->data, &(work->pool->vmask_001[micro_job_id]), 4);
 
-		if (!submit_nonce(thr, work, nonce))
-		{
+		if (!submit_nonce(thr, work, nonce)) {
 			applog(LOG_INFO, "%d: chip %d: invalid nonce 0x%08x", cid, chip_id, nonce);
 			applog(LOG_INFO, "micro_job_id %d", micro_job_id);
 			chip->hw_errors++;
@@ -1393,14 +1483,23 @@ static int64_t T1_scanwork(struct thr_info *thr)
 		applog(LOG_INFO, "YEAH: %d: chip %d / job_id %d: nonce 0x%08x", cid, chip_id, job_id, nonce);
 		chip->nonces_found++;
 		hashes += work->device_diff;
-		chip->cycles++;
 		t1->cycles++;
+		t1->lastshare = now.tv_sec;
+	}
+
+	if (unlikely(now.tv_sec - t1->lastshare > CHAIN_DEAD_TIME)) {
+		applog(LOG_EMERG, "T1 chain %d not producing shares for more than %d mins, shutting down.",
+		       cid, CHAIN_DEAD_TIME / 60);
+		// TODO: should restart current chain only
+		/* Exit cgminer, allowing systemd watchdog to restart */
+		power_down_all_chain();
+		exit(1);
 	}
 
 	cgsleep_prepare_r(&t1->cgt);
 
 	if (thr->work_restart) {
-		if (!dm_cmd_resetjob(cid, ADDR_BROADCAST, reg))
+		if (!dm_cmd_resetjob(cid, CMD_ADDR_BROADCAST, reg))
 			 applog(LOG_WARNING, "T1 %d clear work failed", cid);
 
 		/* Flush the work chips were currently hashing */
@@ -1432,15 +1531,19 @@ static int64_t T1_scanwork(struct thr_info *thr)
 		reset_tune(t1);
 	}
 
-	//applog(LOG_WARNING, "Chain %0d ok to setwork t1_scanwork\r",cid);
+	/* Clean spi buffer before read 0a reg */
+	hub_spi_clean_chain(cid);
 
 	if (thr->work_restart || mcompat_cmd_read_register(cid, MAX_CHIP_NUM >> 1, reg, REG_LENGTH)) {
 		uint8_t qstate = reg[9] & 0x03;
 
+		/* Clear counter */
+		g_cmd_fails[cid] = 0;
+		g_cmd_resets[cid] = 0;
+
 		/* qstate will always be 0x0 when work_restart is set */
 		if (qstate != 0x03) {
 			if (qstate == 0x0) {
-				//applog(LOG_NOTICE, "qstate == 0x0,the number of work is %d. \t", t1->active_wq.num_elems);
 				for (i = t1->num_active_chips; i > 0; i--) {
 					struct T1_chip *chip = &t1->chips[i - 1];
 					struct work *work = wq_dequeue(t1, true);
@@ -1448,8 +1551,15 @@ static int64_t T1_scanwork(struct thr_info *thr)
 
 					if (unlikely(!work)) {
 						reset_tune(t1);
-						applog(LOG_WARNING, "T1 %d main work underrun", cid);
 						cgsleep_ms(10);
+						/* Reducing frequency to print below warning */
+						cgtime(&now);
+						int tv_msec = ms_tdiff(&now, &s_print_time[cid]);						
+						if (tv_msec > 2000) {
+							applog(LOG_WARNING, "T1 %d main work underrun", cid);
+							copy_time(&s_print_time[cid], &now);
+						}
+
 						break;
 					}
 					if (set_work(t1, c, work, 0))
@@ -1473,39 +1583,71 @@ static int64_t T1_scanwork(struct thr_info *thr)
 					chip->nonce_ranges_done++;
 			}
 		}
+	} else {
+		g_cmd_fails[cid]++;
+		if (g_cmd_fails[cid] > MAX_CMD_FAILS) {
+			// TODO: replaced with mcompat_spi_reset()
+			applog(LOG_ERR, "Chain %d reset spihub", cid);
+			hub_spi_clean_chain(cid);
+			g_cmd_resets[cid]++;
+			if (g_cmd_resets[cid] > MAX_CMD_RESETS) {
+				applog(LOG_ERR, "Chain %d is not working due to multiple resets. shutdown.",
+				       cid);
+				/* Exit cgminer, allowing systemd watchdog to
+				 * restart */
+				power_down_all_chain();
+				exit(1);
+			}
+		}
 	}
 
-	// update temperature once 3 seconds
-	if (unlikely(TEMP_DANGEROUS == dm_tempctrl_update_chain_temp(cid))) {
-		cgpu->shutdown = true;
-//		exit_T1_chain(t1);
+	/* Feed watchdog on only one chain to avoid competition of i2c device */
+	if (g_vid_type == MCOMPAT_LIB_VID_I2C_TYPE) {
+		if (cid == 0 || (cid == 1 && !chain_flag[0]) || (cid == 2 && !chain_flag[0] && !chain_flag[1]))
+			t1_i2c_feed_watchdog(false);
 	}
+
+	/* Temperature control */
+	chain_temp_status = dm_tempctrl_update_chain_temp(cid);
+
 	cgpu->temp_min = (double)g_chain_tmp[cid].tmp_lo;
 	cgpu->temp_max = (double)g_chain_tmp[cid].tmp_hi;
 	cgpu->temp     = (double)g_chain_tmp[cid].tmp_avg;
 
-	if (!thr->work_restart && opt_T1auto)
-		T1_tune(t1, cid, cgpu);
+	if (chain_temp_status == TEMP_SHUTDOWN) {
+		// shut down chain
+		applog(LOG_ERR, "DANGEROUS TEMPERATURE(%.0f): power down chain %d",
+			cgpu->temp_max, cid);
+		mcompat_chain_power_down(cid);
+		cgpu->status = LIFE_DEAD;
+		cgtime(&thr->sick);
 
-	mcompat_cmd_auto_nonce(cid, 1, REG_LENGTH);  // enable auto get nonce
+		/* Function doesn't currently return */
+		T1_overheated_blinking(cid);
+	} else if (chain_temp_status == TEMP_WARNING)
+		t1_throttle(t1, cid);
+	else if (t1->throttled && chain_temp_status == TEMP_NORMAL)
+		t1_raise(t1, cid);
 
-	//if (rece_queue_ready_check(spi_id, 500000) == false) applog(LOG_NOTICE, "Check nonce ready timeout!");
-
-	//applog(LOG_WARNING, "Chain %0d leave t1_scanwork\r",cid);
-
-    // TODO: increase write_flag
-	if (write_flag[cid] > WRITE_CONFG_TIME) {
-		//applog(LOG_NOTICE, "[ccx]write_flag write date!");
-		for (i = t1->num_active_chips; i > 0; i--)
-		{
-			uint8_t c=i;
-			struct T1_chip *chip = &t1->chips[i - 1];
-			Dragonmint_Log_Save(chip,c-1,cid);
-		}
-
-		dragonmint_log_print(cid, szShowLog[cid], sizeof(szShowLog[0]));
-		write_flag[cid] = 0;
+	/* Tuning */
+	if (!thr->work_restart && !t1->throttled && opt_T1auto) {
+		if (opt_T1_factory)
+			T1_factory_tune(t1);
+		else
+			T1_tune(t1, cid);
 	}
+
+	/* read chip temperatures and voltages */
+	if (g_debug_stats[cid]) {
+		cgsleep_ms(1);
+		get_temperatures(t1);
+		get_voltages(t1);
+		g_debug_stats[cid] = 0;
+	}
+
+#ifdef USE_AUTONONCE
+	mcompat_cmd_auto_nonce(cid, 1, REG_LENGTH);  // enable auto get nonce
+#endif
 
 	/* in case of no progress, prevent busy looping */
 	pthread_cond_signal(&t1->cond);
@@ -1536,6 +1678,7 @@ static struct api_data *T1_api_stats(struct cgpu_info *cgpu)
 	int fan_speed = g_fan_cfg.fan_speed;
 	unsigned long long int chipmap = 0;
 	struct api_data *root = NULL;
+	bool fake;
 	int i;
 	char s[32];
 
@@ -1547,7 +1690,6 @@ static struct api_data *T1_api_stats(struct cgpu_info *cgpu)
 	ROOT_ADD_API(double, "Temp max", cgpu->temp_max, false);
 	ROOT_ADD_API(double, "Temp min", cgpu->temp_min, false);
 	ROOT_ADD_API(int, "Fan duty", fan_speed, true);
-//	ROOT_ADD_API(bool, "FanOptimal", g_fan_ctrl.optimal, false);
 	ROOT_ADD_API(int, "iVid", t1->iVid, false);
 	ROOT_ADD_API(int, "PLL", t1->pll, false);
 	ROOT_ADD_API(double, "Voltage Max", s_reg_ctrl.highest_vol[t1->chain_id], false);
@@ -1555,10 +1697,11 @@ static struct api_data *T1_api_stats(struct cgpu_info *cgpu)
 	ROOT_ADD_API(double, "Voltage Avg", s_reg_ctrl.average_vol[t1->chain_id], false);
 	ROOT_ADD_API(bool, "VidOptimal", t1->VidOptimal, false);
 	ROOT_ADD_API(bool, "pllOptimal", t1->pllOptimal, false);
-	ROOT_ADD_API(bool, "VoltageBalanced", t1->voltagebalanced, false);
 	ROOT_ADD_API(int, "Chain num", cgpu->chainNum, false);
 	ROOT_ADD_API(double, "MHS av", cgpu->mhs_av, false);
 	ROOT_ADD_API(bool, "Disabled", t1->disabled, false);
+	fake = !!t1->throttled;
+	ROOT_ADD_API(bool, "Throttled", fake, true);
 	for (i = 0; i < t1->num_chips; i++) {
 		if (!t1->chips[i].disabled)
 			chipmap |= 1 << i;
@@ -1572,6 +1715,8 @@ static struct api_data *T1_api_stats(struct cgpu_info *cgpu)
 		ROOT_ADD_API(int, s, t1->chips[i].hw_errors, true);
 		sprintf(s, "%02d Stales", i);
 		ROOT_ADD_API(int, s, t1->chips[i].stales, true);
+		sprintf(s, "%02d Duplicates", i);
+		ROOT_ADD_API(int, s, t1->chips[i].dupes, true);
 		sprintf(s, "%02d Nonces found", i);
 		ROOT_ADD_API(int, s, t1->chips[i].nonces_found, true);
 		sprintf(s, "%02d Nonce ranges", i);
@@ -1586,14 +1731,24 @@ static struct api_data *T1_api_stats(struct cgpu_info *cgpu)
 		ROOT_ADD_API(int, s, t1->chips[i].temp, true);
 		sprintf(s, "%02d nVol", i);
 		ROOT_ADD_API(int, s, t1->chips[i].nVol, true);
-#if 0
-		sprintf(s, "%02d PLL", i);
-		ROOT_ADD_API(int, s, t1->chips[i].pll, true);
-		sprintf(s, "%02d pllOptimal", i);
-		ROOT_ADD_API(bool, s, t1->chips[i].pllOptimal, true);
-#endif
 	}
 	return root;
+}
+
+static struct api_data *T1_api_debug(struct cgpu_info *cgpu)
+{
+	struct T1_chain *t1 = cgpu->device_data;
+	int timeout = 1000;
+
+	g_debug_stats[t1->chain_id] = 1;
+
+	// Wait for g_debug_stats cleared or timeout
+	while (g_debug_stats[t1->chain_id] && timeout) {
+		timeout -= 10;
+		cgsleep_ms(10);
+	}
+
+	return T1_api_stats(cgpu);
 }
 
 struct device_drv dragonmintT1_drv = {
@@ -1601,12 +1756,13 @@ struct device_drv dragonmintT1_drv = {
 	.dname = "DragonmintT1",
 	.name = "DT1",
 	.drv_detect = T1_detect,
-	/* Get a few shares per second for accurate stats. Must match a
-	 * resolution in create_job so be at least 1024. */
-	.max_diff = 1024,
+	/* Set to lowest diff we can reliably use to get accurate hashrates
+	 * during tuning and initially. */
+	.max_diff = T1_DIFF_TUNE,
 
 	.hash_work = hash_driver_work,
 	.scanwork = T1_scanwork,
 	.get_api_stats = T1_api_stats,
+	.get_api_debug = T1_api_debug,
 	.get_statline_before = T1_get_statline_before,
 };

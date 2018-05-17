@@ -1,9 +1,11 @@
-/******************************************************************************
- * Name:		 dm_temp_ctrl.h
- * Author:	   Duan Hao
- * Create:	   20180311
- * Description:  temperature control
- ******************************************************************************/
+/*
+ * Copyright 2018 Duan Hao
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation; either version 3 of the License, or (at your option)
+ * any later version.  See COPYING for more details.
+ */
 
 #ifndef _DM_TEMP_CTRL_H_
 #define _DM_TEMP_CTRL_H_
@@ -11,10 +13,11 @@
 #include "dragonmint_t1.h"
 
 #define TEMP_INVALID				(-1)
-#define TEMP_NORMAL					(0)
+#define TEMP_NORMAL				(0)
 #define TEMP_TOO_LOW				(1)
 #define TEMP_TOO_HIGH				(2)
-#define TEMP_DANGEROUS				(3)
+#define TEMP_WARNING				(3)
+#define TEMP_SHUTDOWN				(4)
 
 typedef struct _c_temp_cfg
 {
@@ -23,6 +26,7 @@ typedef struct _c_temp_cfg
 	short	tmp_target;		// target temperature
 	short	tmp_thr_lo;		// low temperature threshold
 	short	tmp_thr_hi;		// high temperature threshold
+	short	tmp_thr_warn;		// warning threshold
 	short	tmp_thr_pd;		// power down threshold
 	int		tmp_exp_time;	// temperature expiring time (ms)
 } c_temp_cfg;

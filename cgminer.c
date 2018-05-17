@@ -302,6 +302,7 @@ int opt_T1Vol[MCOMPAT_CONFIG_MAX_CHAIN_NUM] = {
 int opt_T1VID[MCOMPAT_CONFIG_MAX_CHAIN_NUM] = {};
 bool opt_T1auto = true;
 bool opt_T1_efficient;
+bool opt_T1_factory;
 bool opt_T1_performance;
 #endif
 #if defined(USE_ANT_S1) || defined(USE_ANT_S2)
@@ -864,6 +865,8 @@ static char *set_int_voltage(const char *arg, int *i)
 	return set_int_range(arg, i, CHIP_VOLT_MIN, CHIP_VOLT_MAX);
 }
 
+/* Intentionally does NOT accept zero so that zero means the value is NOT set
+ * and has no effect. */
 static char *set_int_1_to_31(const char *arg, int *i)
 {
 	return set_int_range(arg, i, 1, 31);
@@ -1727,6 +1730,9 @@ static struct opt_table opt_config_table[] = {
 	OPT_WITHOUT_ARG("--T1efficient",
 			opt_set_bool, &opt_T1_efficient,
 		        "Tune Dragonmint T1 per chain voltage and frequency for optimal efficiency"),
+	OPT_WITHOUT_ARG("--T1factory",
+			opt_set_bool, &opt_T1_factory,
+			"Tune Dragonmint T1 per chain voltage and frequency by factory autotune strategy"),
 	OPT_WITHOUT_ARG("--T1noauto",
 			opt_set_invbool, &opt_T1auto,
 			"Disable Dragonmint T1 per chain auto voltage and frequency tuning"),
@@ -4393,6 +4399,24 @@ static void kill_mining(void)
 	}
 }
 
+static void wait_mining(void)
+{
+	struct thr_info *thr;
+	int i;
+
+	forcelog(LOG_DEBUG, "Waiting on mining threads");
+	/* Kill the mining threads*/
+	for (i = 0; i < mining_threads; i++) {
+		pthread_t *pth = NULL;
+
+		thr = get_thread(i);
+		if (thr && PTH(thr) != 0L)
+			pth = &thr->pth;
+		if (pth && *pth)
+			pthread_join(*pth, NULL);
+	}
+}
+
 static void __kill_work(void)
 {
 	struct thr_info *thr;
@@ -4435,8 +4459,9 @@ static void __kill_work(void)
 		cgpu->shutdown = true;
 	}
 
-	sleep(1);
-
+	/* Give the threads a chance to shut down gracefully */
+	cg_completion_timeout(&wait_mining, NULL, 3000);
+	/* Kill the threads and wait for them to return if not */
 	cg_completion_timeout(&kill_mining, NULL, 3000);
 
 	/* Stop the others */
@@ -4460,7 +4485,7 @@ static void __kill_work(void)
 /* This should be the common exit path */
 void kill_work(void)
 {
-	cg_completion_timeout(&__kill_work, NULL, 5000);
+	cg_completion_timeout(&__kill_work, NULL, 10000);
 
 	quit(0, "Shutdown signal received.");
 }
