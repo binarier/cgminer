@@ -21,6 +21,8 @@ compat/jansson-2.9/src/strbuffer.lo
 compat/jansson-2.9/src/strconv.lo
 compat/jansson-2.9/src/utf.lo
 compat/jansson-2.9/src/value.lo
+compat/jansson-2.9/jansson_private_config.h
+compat/jansson-2.9/src/hashtable_seed.lo
 libtool
 ltmain.sh
 m4/libtool.m4
