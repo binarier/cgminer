@@ -425,7 +425,7 @@ extern bool mcompat_chain_power_on_all(void);
 extern bool mcompat_chain_power_down_all(void);
 
 
-#define MCOMPAT_CONFIG_MAX_CHAIN_NUM               (8)
+#define MCOMPAT_CONFIG_MAX_CHAIN_NUM               (9)
 #define MCOMPAT_CONFIG_MAX_CHIP_NUM                (80)
 #define MCOMPAT_CONFIG_MAX_JOB_LEN                 (92)
 #define MCOMPAT_CONFIG_MAX_CMD_LENGTH              (256)
