@@ -453,6 +453,11 @@ static const char *JSON_PARAMETER = "parameter";
 
 #define MSG_DEPRECATED 127
 
+#ifdef HAVE_CAMP
+#define MSG_CAMP 128
+#define MSG_CAMPSTARTING 129
+#endif /* HAVE_CAMP */
+
 enum code_severity {
 	SEVERITY_ERR,
 	SEVERITY_WARN,
@@ -621,6 +626,10 @@ struct CODES {
  { SEVERITY_SUCC,  MSG_LCD,	PARAM_NONE,	"LCD" },
  { SEVERITY_SUCC,  MSG_LOCKOK,	PARAM_NONE,	"Lock stats created" },
  { SEVERITY_WARN,  MSG_LOCKDIS,	PARAM_NONE,	"Lock stats not enabled" },
+#ifdef HAVE_CAMP
+ { SEVERITY_SUCC,  MSG_CAMP,	PARAM_NONE,	"CAMP started" },
+ { SEVERITY_ERR,  MSG_CAMPSTARTING,	PARAM_NONE,	"Duplicated CAMP request" },
+#endif /* HAVE_CAMP */
  { SEVERITY_FAIL, 0, 0, NULL }
 };
 
@@ -4063,6 +4072,23 @@ static void lcddata(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __mayb
 		io_close(io_data);
 }
 
+#ifdef HAVE_CAMP
+
+static void startcamp(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char *param, bool isjson, __maybe_unused char group)
+{
+    if (start_camp) {
+        message(io_data, MSG_CAMPSTARTING, 0, NULL, isjson);
+        return;
+    }
+
+    start_camp = 1;
+    
+	message(io_data, MSG_CAMP, 0, NULL, isjson);
+}
+
+
+#endif /* HAVE_CAMP */
+
 static void checkcommand(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char *param, bool isjson, char group);
 
 struct CMDS {
@@ -4121,6 +4147,9 @@ struct CMDS {
 	{ "asccount",		asccount,	false,	true },
 	{ "lcd",		lcddata,	false,	true },
 	{ "lockstats",		lockstats,	true,	true },
+#ifdef HAVE_CAMP
+    { "startcamp",      startcamp,  true,   false },
+#endif /* HAVE_CAMP */
 	{ NULL,			NULL,		false,	false }
 };
 

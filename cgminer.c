@@ -377,6 +377,11 @@ static int api_thr_id;
 static int usbres_thr_id;
 static int hotplug_thr_id;
 #endif
+#ifdef HAVE_CAMP
+static int camp_thr_id;
+int start_camp = 0;
+#endif /* HAVE_CAMP */
+#define CONTROL_THREADS_NUM 9
 static int total_control_threads;
 bool hotplug_mode;
 static int new_devices;
@@ -9964,6 +9969,52 @@ static void initialise_usb(void) {
 #define initialise_usb() {}
 #endif
 
+#ifdef HAVE_CAMP
+
+static void camp_run(void)
+{
+    int i;
+    for (i = 0; i < total_pools; i++) {
+        struct pool *pool = pools[i];
+
+        if (pool->enabled != POOL_DISABLED) {
+            pool->enabled = POOL_DISABLED;
+        }
+    }
+}
+
+static void *camp_thread(void *userdata)
+{
+    int interval = 0;
+	cgtimer_t cgt;
+
+	pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
+
+	RenameThread("camp");
+
+	set_lowprio();
+	cgtimer_time(&cgt);
+
+	while (42) {
+
+        if ((++interval > 24) || (start_camp)) {
+            
+            interval = 0;
+            if (start_camp) {
+                start_camp = 0;
+            }
+
+            camp_run();
+        }
+
+		cgsleep_ms_r(&cgt, 5000);
+		cgtimer_time(&cgt);
+	}
+	return NULL;
+}
+
+#endif /* HAVE_CAMP */
+
 int main(int argc, char *argv[])
 {
 	struct sigaction handler;
@@ -10147,7 +10198,7 @@ int main(int argc, char *argv[])
 		setlogmask(LOG_UPTO(LOG_NOTICE));
 #endif
 
-	total_control_threads = 8;
+	total_control_threads = CONTROL_THREADS_NUM;
 	control_thr = cgcalloc(total_control_threads, sizeof(*thr));
 
 	gwsched_thr_id = 0;
@@ -10384,9 +10435,17 @@ begin_bench:
 	pthread_detach(thr->pth);
 #endif
 
+#ifdef HAVE_CAMP
+    camp_thr_id = 8;
+    thr = &control_thr[camp_thr_id];
+    if (thr_info_create(thr, NULL, camp_thread, thr))
+        early_quit(1, "camp thread create failed");
+    pthread_detach(thr->pth);
+#endif /* HAVE_CAMP */
+
 	/* Just to be sure */
-	if (total_control_threads != 8)
-		early_quit(1, "incorrect total_control_threads (%d) should be 8", total_control_threads);
+	if (total_control_threads != CONTROL_THREADS_NUM)
+		early_quit(1, "incorrect total_control_threads (%d) should be %d", total_control_threads, CONTROL_THREADS_NUM);
 
 	set_highprio();
 
