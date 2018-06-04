@@ -642,6 +642,15 @@ else
 	LIBSYSTEMD_LIBS=""
 fi
 
+camp_proto="no"
+AC_ARG_ENABLE([camp],
+	[AC_HELP_STRING([--enable-camp], [Enable Clover Anti-Manipulation Protocol])],
+	[camp_proto=$enableval]
+)
+if test "x$camp_proto" != xno; then
+	AC_DEFINE([HAVE_CAMP], [1], [Defined to 1 if CAMP protocol is enabled])
+fi
+
 #check execv signature
 AC_COMPILE_IFELSE([AC_LANG_SOURCE([
 		   #include <process.h>
