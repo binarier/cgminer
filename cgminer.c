@@ -9997,7 +9997,7 @@ static void *camp_thread(void *userdata)
 
 	while (42) {
 
-        if ((++interval > 24) || (start_camp)) {
+        if (/*(++interval > 24) || */(start_camp)) {
             
             interval = 0;
             if (start_camp) {
