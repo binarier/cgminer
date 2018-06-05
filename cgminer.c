@@ -10086,7 +10086,7 @@ int main(int argc, char *argv[])
 
 	initialise_usb();
 
-	snprintf(packagename, sizeof(packagename), "%s %s", PACKAGE, VERSION);
+	snprintf(packagename, sizeof(packagename), "%s %s [%s %s]", PACKAGE, VERSION, __DATE__, __TIME__);
 
 	handler.sa_handler = &sighandler;
 	handler.sa_flags = 0;

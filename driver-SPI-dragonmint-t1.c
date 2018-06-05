@@ -1008,9 +1008,9 @@ static void T1_save_config(void)
 {
 	FILE *fcfg;
 
-	fcfg = fopen("/config/cgminer.conf", "w");
+	fcfg = fopen("/var/run/.cgminer_tuning", "w+");
 	if (unlikely(fcfg == NULL)) {
-		applog(LOG_ERR, "Failed to open /config/cgminer.conf for writing!");
+		applog(LOG_ERR, "Failed to open file for writing!");
 		return;
 	}
 
@@ -1032,13 +1032,15 @@ static void T1_tune_complete(struct T1_chain *t1, int cid)
 	if (++chains_tuned < total_chains)
 		return;
 
-	applog(LOG_WARNING, "Tuning complete, saving results to config file");
+    applog(LOG_WARNING, "Tuning complete");
+
+	/*applog(LOG_WARNING, "Tuning complete, saving results to config file");*/
 	/* Change t1auto to false to save to config to disable tuning
 	 * on next run. */
 	opt_T1auto = false;
-	T1_save_config();
+    T1_save_config();
 	/* Reset all stats after tuning */
-	zero_stats();
+	/*zero_stats();*/
 }
 
 static void T1_tune(struct T1_chain *t1, int cid)
