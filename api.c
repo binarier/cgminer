@@ -4076,12 +4076,12 @@ static void lcddata(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __mayb
 
 static void startcamp(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char *param, bool isjson, __maybe_unused char group)
 {
-    if (start_camp) {
+    if (camp->start) {
         message(io_data, MSG_CAMPSTARTING, 0, NULL, isjson);
         return;
     }
 
-    start_camp = 1;
+    camp->start = 1;
     
 	message(io_data, MSG_CAMP, 0, NULL, isjson);
 }

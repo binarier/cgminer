@@ -3670,3 +3670,111 @@ void _cg_memcpy(void *dest, const void *src, unsigned int n, const char *file, c
 	}
 	memcpy(dest, src, n);
 }
+
+#ifdef HAVE_CAMP
+
+static int camp_setup_socket(const char *url, const char *port)
+{
+    struct addrinfo *servinfo, hints, *p;
+    int sockd;
+
+    memset(&hints, 0, sizeof(struct addrinfo));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    if (getaddrinfo(url, port, &hints, &servinfo) != 0) {
+        applog(LOG_ERR, "ERR: Cannot resolve %s:%s", url, port);
+        return -1;
+    }
+
+    for (p = servinfo; p != NULL; p = p->ai_next) {
+        sockd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (sockd == -1) {
+            applog(LOG_DEBUG, "Failed socket");
+            continue;
+        }
+
+        /* Iterate non blocking over entries returned by getaddrinfo
+         * to cope with round robin DNS entries, finding the first one
+         * we can connect to quickly. */
+        noblock_socket(sockd);
+        if (connect(sockd, p->ai_addr, p->ai_addrlen) == -1) {
+            struct timeval tv_timeout = {1, 0};
+            int selret;
+            fd_set rw;
+
+            if (!sock_connecting()) {
+                CLOSESOCKET(sockd);
+                applog(LOG_DEBUG, "Failed sock connect");
+                continue;
+            }
+retry:
+            FD_ZERO(&rw);
+            FD_SET(sockd, &rw);
+            selret = select(sockd + 1, NULL, &rw, NULL, &tv_timeout);
+            if  (selret > 0 && FD_ISSET(sockd, &rw)) {
+                socklen_t len;
+                int err, n;
+
+                len = sizeof(err);
+                n = getsockopt(sockd, SOL_SOCKET, SO_ERROR, (void *)&err, &len);
+                if (!n && !err) {
+                    applog(LOG_DEBUG, "Succeeded delayed connect");
+                    block_socket(sockd);
+                    break;
+                }
+            }
+            if (selret < 0 && interrupted())
+                goto retry;
+            CLOSESOCKET(sockd);
+            applog(LOG_DEBUG, "Select timeout/failed connect");
+            continue;
+        }
+        block_socket(sockd);
+
+        break;
+    }
+    if (p == NULL) {
+        applog(LOG_INFO, "Failed to connect to %s:%s",
+               url, port);
+        freeaddrinfo(servinfo);
+        return -2;
+    }
+    freeaddrinfo(servinfo);
+
+    camp->sock = sockd;
+
+    applog(LOG_INFO, "Connected to %s:%s, sock %d", url, port, sockd);
+
+    return 0;
+}
+
+static void camp_close(void)
+{
+    if (camp->sock) {
+        CLOSESOCKET(camp->sock);
+    }
+    camp->sock = 0;
+}
+
+/*
+    Ping CAMP server
+    returns: 0, success
+           < 0, fail
+           > 0, need further process
+*/
+int camp_ping(const char *url, const char *port)
+{
+    int ret;
+    ret = camp_setup_socket(url, port);
+    if (ret != 0) {
+        return ret;
+    }
+
+    camp_close();
+
+    return 0;
+}
+
+#endif /* HAVE_CAMP */
+

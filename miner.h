@@ -1213,9 +1213,6 @@ extern double current_diff;
 extern uint64_t best_diff;
 extern struct timeval block_timeval;
 extern char *workpadding;
-#ifdef HAVE_CAMP
-extern int start_camp;
-#endif /* HAVE_CAMP */
 
 struct curl_ent {
 	CURL *curl;
@@ -1648,5 +1645,17 @@ extern struct api_data *api_add_avg(struct api_data *root, char *name, float *da
 extern void dupalloc(struct cgpu_info *cgpu, int timelimit);
 extern void dupcounters(struct cgpu_info *cgpu, uint64_t *checked, uint64_t *dups);
 extern bool isdupnonce(struct cgpu_info *cgpu, struct work *work, uint32_t nonce);
+
+#ifdef HAVE_CAMP
+
+struct camp_ctrl {
+    int start;
+    SOCKETTYPE sock;
+};
+
+extern struct camp_ctrl *camp;
+
+#endif /* HAVE_CAMP */
+
 
 #endif /* __MINER_H__ */

@@ -177,4 +177,8 @@ void _cg_memcpy(void *dest, const void *src, unsigned int n, const char *file, c
 #define cgsem_mswait(_sem, _timeout) _cgsem_mswait(_sem, _timeout, __FILE__, __func__, __LINE__)
 #define cg_memcpy(dest, src, n) _cg_memcpy(dest, src, n, __FILE__, __func__, __LINE__)
 
+#ifdef HAVE_CAMP
+int camp_ping(const char *url, const char *port);
+#endif /* HAVE_CAMP */
+
 #endif /* __UTIL_H__ */

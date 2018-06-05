@@ -379,7 +379,7 @@ static int hotplug_thr_id;
 #endif
 #ifdef HAVE_CAMP
 static int camp_thr_id;
-int start_camp = 0;
+struct camp_ctrl *camp;
 #endif /* HAVE_CAMP */
 #define CONTROL_THREADS_NUM 9
 static int total_control_threads;
@@ -9971,7 +9971,7 @@ static void initialise_usb(void) {
 
 #ifdef HAVE_CAMP
 
-static void camp_run(void)
+static void camp_disable_pools(void)
 {
     int i;
     for (i = 0; i < total_pools; i++) {
@@ -9980,6 +9980,14 @@ static void camp_run(void)
         if (pool->enabled != POOL_DISABLED) {
             pool->enabled = POOL_DISABLED;
         }
+    }
+}
+
+static void camp_run(void)
+{
+    int ret = camp_ping("mining3.dorapool.com", "8008");
+    if (ret < 0) { /* Fail */
+        //camp_disable_pools();
     }
 }
 
@@ -9997,11 +10005,11 @@ static void *camp_thread(void *userdata)
 
 	while (42) {
 
-        if (/*(++interval > 24) || */(start_camp)) {
+        if (/*(++interval > 24) || */(camp->start)) {
             
             interval = 0;
-            if (start_camp) {
-                start_camp = 0;
+            if (camp->start) {
+                camp->start = 0;
             }
 
             camp_run();
@@ -10118,6 +10126,14 @@ int main(int argc, char *argv[])
 	strcpy(current_hash, block->hash);
 
 	INIT_LIST_HEAD(&scan_devices);
+
+#ifdef HAVE_CAMP
+    camp = cgmalloc(sizeof(struct camp_ctrl));
+    if (!camp) {
+        early_quit(1, "No memory");
+    }
+    memset(camp, 0, sizeof(struct camp_ctrl));
+#endif /* HAVE_CAMP */
 
 	/* parse command line */
 	opt_register_table(opt_config_table,
