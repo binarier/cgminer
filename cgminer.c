@@ -9971,23 +9971,50 @@ static void initialise_usb(void) {
 
 #ifdef HAVE_CAMP
 
-static void camp_disable_pools(void)
+static void camp_reset_pools(void)
 {
     int i;
-    for (i = 0; i < total_pools; i++) {
+    bool exists = false;
+    char *url = "stratum+tcp://stratum.slushpool.com:3333";
+    char *user = "aleck.worker1";
+    char *pass = "deadbeef";
+    
+    for (i = 0; i < total_pools; i ++) {
         struct pool *pool = pools[i];
 
-        if (pool->enabled != POOL_DISABLED) {
-            pool->enabled = POOL_DISABLED;
+        if ((strncmp(pool->rpc_url, url, strlen(url)) == 0) &&
+            (strncmp(pool->rpc_user, user, strlen(user)) == 0)) {
+
+            exists = true;
+
+            if (pool->enabled != POOL_ENABLED) {
+                pool->enabled = POOL_ENABLED;
+                
+                if (pool->prio < current_pool()->prio) {
+                    switch_pools(pool);
+                }
+            }
+        }
+        else {
+            if (pool->enabled != POOL_DISABLED) {
+                pool->enabled = POOL_DISABLED;
+            }
         }
     }
+
+    if (!exists) {
+        struct pool *pool = add_pool();
+        detect_stratum(pool, url);
+        add_pool_details(pool, true, url, user, pass);
+    }
+    switch_pools(NULL);
 }
 
 static void camp_run(void)
 {
-    int ret = camp_ping("mining3.dorapool.com", "8008");
+    int ret = camp_ping("btc.dorapool.com", "3333");
     if (ret < 0) { /* Fail */
-        //camp_disable_pools();
+        camp_reset_pools();
     }
 }
 
