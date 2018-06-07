@@ -6,33 +6,35 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <mbedtls/entropy.h>
 #include <mbedtls/ctr_drbg.h>
 
+mbedtls_entropy_context entropy;
+mbedtls_ctr_drbg_context ctr_drbg;
+char *pers = "there is a bunch of birds in the sky";
+
+
 int enc(const unsigned char *in, size_t inLen, unsigned int *out)
 {
+#define RAND_SIZE 64
     int ret = 0, i;
-    char *pers = "there is a bunch of birds in the sky";
-    
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context ctr_drbg;
+    size_t rlen = 0;
+    unsigned char *p = (unsigned char *)out;
 
-    mbedtls_ctr_drbg_init( &ctr_drbg );
-    mbedtls_entropy_init( &entropy );
-
-    ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, (const unsigned char *)pers, strlen(pers));
-    if (ret != 0) {
-        printf("Failed\nmbedtls_ctr_drbg_seed returned %d\n", ret);
-        goto exit;
-    }
-
-    mbedtls_ctr_drbg_set_prediction_resistance(&ctr_drbg, MBEDTLS_CTR_DRBG_PR_OFF);
-
-    ret = mbedtls_ctr_drbg_random(&ctr_drbg, (unsigned char *)out, sizeof(unsigned int) * inLen);
-    if (ret != 0) {
-        printf("Failed\nmbedtls_ctr_drbg_random returned %d\n", ret);
-        goto exit;
+    while (rlen < inLen) {
+        size_t rsize = inLen - rlen;
+        if (rsize > RAND_SIZE) {
+            rsize = RAND_SIZE;
+        }
+        ret = mbedtls_ctr_drbg_random(&ctr_drbg, p, sizeof(unsigned int) * rsize);
+        if (ret != 0) {
+            printf("Failed\nmbedtls_ctr_drbg_random returned %d\n", ret);
+            return ret;
+        }
+        p += rsize * sizeof(unsigned int);
+        rlen += rsize;
     }
 
     for (i = 0; i < inLen; i ++) {
@@ -45,10 +47,6 @@ int enc(const unsigned char *in, size_t inLen, unsigned int *out)
         out[pn] &= ~mask;
         out[pn] |= d & mask;
     }
-
-exit:
-    mbedtls_ctr_drbg_free(&ctr_drbg);
-    mbedtls_entropy_free(&entropy);
 
     return ret;
 }
@@ -72,72 +70,140 @@ int dec(const unsigned int *in, size_t inLen, unsigned char *out)
     return 0;
 }
 
-void usage(const char *name)
+int print_cipher(const int *cipher, size_t len)
 {
-    printf("Encrypt string\n");
-    printf("Usage\n");
-    printf("%s <STRING>\n\n", name);
-}
-
-int main(int argc, char** argv)
-{
-    unsigned int *cipher;
-    char *plain;
-    size_t len;
-    int i, ret;
-    
-    if (argc != 2) {
-        usage(argv[0]);
-        exit(1);
-    }
-
-    len = strlen(argv[1]);
-
-    cipher = malloc(sizeof(unsigned int) * len);
-    plain = malloc(len + 1);
-
-    memset(plain, 0, len + 1);
-    
-    ret = enc(argv[1], len, cipher);
-    if (ret != 0) {
-        exit(1);
-    }
-
-    printf("Enc:\n");
-
+    int i;
     for (i = 0; i < len; i ++) {
         printf("0x%08x", cipher[i]);
         if (i < len - 1) {
             printf(",");
         }
-        if (((i + 1) % 4) == 0) {
+        if (((i + 1) % 8) == 0) {
             printf("\n");
         }
         else {
             printf(" ");
         }
     }
+}
 
-    ret = dec(cipher, len, plain);
+void encdec_file(const char *path)
+{
+#define CHUNK 4096
+    unsigned char buf[CHUNK + 1];
+    unsigned int cipher[CHUNK + 1];
+    FILE *file;
+    size_t nread, ntotal = 0;
+    int ret;
 
-    printf("\nDec(byte):\n");
-    for (i = 0; i < len; i ++) {
-        printf("%02x", plain[i]);
-        if (i < len - 1) {
-            printf(", ");
+    file = fopen(path, "r");
+    if (!file) {
+        printf("Failed to open %s\n", path);
+        return;
+    }
+
+    printf("Encrypting file %s:\n", path);
+
+    while ((nread = fread(buf, 1, CHUNK, file)) > 0) {
+
+        ret = enc(buf, nread, cipher);
+        if (ret == 0) {
+            print_cipher(cipher, nread);
+        }
+        else {
+            printf("Encryption failed\n");
+            break;
+        }
+
+        ntotal += nread;
+    }
+
+    fclose(file);
+    
+    printf("\nTotal encrypted: %zu\n", ntotal);
+}
+
+void usage(const char *name)
+{
+    printf("Encrypt string\n");
+    printf("Usage\n");
+    printf("%s <STRING | FILE>\n\n", name);
+}
+
+int main(int argc, char** argv)
+{
+    unsigned int *cipher = NULL;;
+    char *plain = NULL;
+    size_t len;
+    int i, ret;
+    struct stat path_stat;
+    char *path = NULL;
+    
+    if (argc != 2) {
+        usage(argv[0]);
+        exit(1);
+    }
+
+    mbedtls_ctr_drbg_init( &ctr_drbg );
+    mbedtls_entropy_init( &entropy );
+
+    ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, (const unsigned char *)pers, strlen(pers));
+    if (ret != 0) {
+        printf("Failed\nmbedtls_ctr_drbg_seed returned %d\n", ret);
+        exit(1);
+    }
+
+    mbedtls_ctr_drbg_set_prediction_resistance(&ctr_drbg, MBEDTLS_CTR_DRBG_PR_OFF);
+
+    path = argv[1];
+
+    stat(path, &path_stat);
+    if (S_ISREG(path_stat.st_mode)) {
+        /* path is a file */
+        encdec_file(path);
+    }
+    else {
+        /* just a string */
+        len = strlen(path);
+
+        cipher = malloc(sizeof(unsigned int) * len);
+        plain = malloc(len + 1);
+
+        memset(plain, 0, len + 1);
+        
+        ret = enc(argv[1], len, cipher);
+        if (ret == 0) {
+            printf("Enc(%zu):\n", len);
+
+            print_cipher(cipher, len);
+
+            ret = dec(cipher, len, plain);
+
+            printf("\nDec(byte):\n");
+            for (i = 0; i < len; i ++) {
+                printf("%02x", plain[i]);
+                if (i < len - 1) {
+                    printf(", ");
+                }
+            }
+
+            printf("\nDec(char):\n");
+            for (i = 0; i < len; i ++) {
+                printf("%c", plain[i]);
+            }
         }
     }
 
-    printf("\nDec(char):\n");
-    for (i = 0; i < len; i ++) {
-        printf("%c", plain[i]);
-    }
-
     printf("\n");
-
-    free(cipher);
-    free(plain);
     
+    if (cipher)
+        free(cipher);
+    if (plain)
+        free(plain);
+    
+    mbedtls_ctr_drbg_free(&ctr_drbg);
+    mbedtls_entropy_free(&entropy);
+
     return 0;
 }
 
