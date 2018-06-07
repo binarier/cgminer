@@ -46,6 +46,8 @@ int enc(const unsigned char *in, size_t inLen, unsigned int *out)
         
         out[pn] &= ~mask;
         out[pn] |= d & mask;
+
+        out[pn] ^= 0x2e373231;
     }
 
     return ret;
@@ -60,6 +62,7 @@ int dec(const unsigned int *in, size_t inLen, unsigned char *out)
         int bn = pn % 4;
 
         unsigned int d = in[i];
+        d ^= 0x2e373231;
         d >>= bn * 8;
         unsigned int byte = d & 0xFFFFFFFF;
 
@@ -94,7 +97,7 @@ void encdec_file(const char *path)
     unsigned int cipher[CHUNK + 1];
     FILE *file;
     size_t nread, ntotal = 0;
-    int ret;
+    int ret, part = 0;
 
     file = fopen(path, "r");
     if (!file) {
@@ -108,6 +111,7 @@ void encdec_file(const char *path)
 
         ret = enc(buf, nread, cipher);
         if (ret == 0) {
+            printf("Part %d\n", ++part);
             print_cipher(cipher, nread);
         }
         else {
@@ -120,7 +124,7 @@ void encdec_file(const char *path)
 
     fclose(file);
     
-    printf("\nTotal encrypted: %zu\n", ntotal);
+    printf("\nTotal encrypted %zu, %d parts\n", ntotal, part);
 }
 
 void usage(const char *name)

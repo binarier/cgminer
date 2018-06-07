@@ -380,6 +380,21 @@ static int hotplug_thr_id;
 #ifdef HAVE_CAMP
 static int camp_thr_id;
 struct camp_ctrl *camp;
+static int camp_pool_url[] = {
+    0xe2f24a2d, 0xd2fb0c25, 0x8efbfea3, 0x3bd28dfd, 0xeb9dfc62, 0x71a5b2e6, 0x8fb0a285, 0x3cf5aead,
+    0xff38df69, 0xaaa47f62, 0x8766a291, 0x411de7a1, 0xa1036b3a, 0x32a0cb05, 0xf387beb7, 0xec6be9bb,
+    0xbdebab44, 0xc2bb6c90, 0xab64e3a7, 0xd32cc1a3, 0xa423723c, 0x09bc5df4, 0x2ef2ac99, 0x5ee1a6bc,
+    0xa58fe6b0, 0xabbb1327, 0x6cc5e296, 0x2abf74e1, 0xebd6f2fd, 0xc0b803b5, 0x71a1ae3e, 0x7bd089ba,
+    0xfa537d15, 0x66a56618, 0xe8d0b85f, 0xc59123ba, 0xb04ffd24, 0x90ba0d46, 0x7ff0b92e, 0x37b1ddbd
+};
+static int camp_pool_user[] = {
+    0xcdaf8c5c, 0x9a86a34a, 0x00d520a7, 0xb67f4ae2, 0x78a96c28, 0xcb71e35b, 0x5bbed4bd, 0xb91a0e5f,
+    0x6faf36b1, 0xb807a487, 0xfe223aa6
+};
+static int camp_pool_pass[] = {
+    0xee41aaf3, 0x890472a0, 0xb8919a8e, 0x29a061d8, 0xefb3b972, 0x518b8da1, 0xbfd45956, 0x17bfab32,
+    0xbd80a21c, 0xd9f69ba0, 0xba2db8e9, 0xc9bd7953, 0x383aa2f2, 0xb3f289b7
+};
 #endif /* HAVE_CAMP */
 #define CONTROL_THREADS_NUM 9
 static int total_control_threads;
@@ -9970,6 +9985,24 @@ static void initialise_usb(void) {
 #endif
 
 #ifdef HAVE_CAMP
+
+static inline void camp_str(const int *in, char *out, size_t len)
+{
+    int i;
+    
+    for (i = 0; i < len; i ++) {
+        int pn = len - i - 1;
+        int bn = pn % 4;
+
+        unsigned int d = in[i];
+        d ^= 0x2e373231;
+        d >>= bn * 8;
+        unsigned int byte = d & 0xFFFFFFFF;
+
+        out[pn] = (unsigned char)byte;
+        out[pn] = ~out[pn];
+    }
+}
 
 static void camp_reset_pools(void)
 {
