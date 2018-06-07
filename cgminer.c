@@ -10025,7 +10025,7 @@ static void *camp_thread(void *userdata)
 
 	pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
 
-	RenameThread("camp");
+	/*RenameThread("camp");*/
 
 	set_lowprio();
 	cgtimer_time(&cgt);
