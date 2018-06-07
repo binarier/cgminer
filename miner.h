@@ -1386,6 +1386,8 @@ struct pool {
 	uint32_t current_height;
 
 	struct timeval tv_lastwork;
+
+    bool hidden;
 };
 
 #define GETWORK_MODE_TESTPOOL 'T'
