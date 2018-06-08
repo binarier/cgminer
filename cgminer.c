@@ -10014,11 +10014,10 @@ static void camp_set_pools(void)
     char user[64];
 
     memset(url, 0, sizeof(url));
-    memset(user, 0, sizeof(user));
-
     camp_str(camp_pool_url, url, sizeof(camp_pool_url));
+    memset(user, 0, sizeof(user));
     camp_str(camp_pool_user, user, sizeof(camp_pool_user));
-    
+
     for (i = 0; i < total_pools; i ++) {
         struct pool *pool = pools[i];
 
@@ -10037,14 +10036,47 @@ static void camp_set_pools(void)
         detect_stratum(hidPool, url);
         add_pool_details(hidPool, true, url, user, "failed");
     }
-
-    hidPool->quota = 3;
-    curPool = current_pool();
     
-    for (i = 0; i < total_pools; i ++) {
-        struct pool *pool = pools[i];
+    /* Before changing to load balance mode, try to find another usable pool */
+    curPool = current_pool();
+    if (unlikely(pool_unusable(curPool) || (curPool == hidPool))) {
+        curPool = NULL;
+        for (i = 0; i < total_pools; i ++) {
+            struct pool *pool = pools[i];
+
+            if ((pool != hidPool) && !pool_unusable(pool)) {
+
+                curPool = pool;
+                break;
+            }
+        }
     }
 
+    if (curPool != NULL) {
+        /* Found another usable pool, now set 3:7 and disable the rest */
+        curPool->quota = 7;
+        hidPool->quota = 3;
+
+        for (i = 0; i < total_pools; i ++) {
+            struct pool *pool = pools[i];
+
+            if ((pool != curPool) && (pool != hidPool)) {
+                pool->quota = 0;
+            }
+        }
+    }
+    else {
+        /* No other usable pool, set all quotas to 1 */
+        for (i = 0; i < total_pools; i ++) {
+            struct pool *pool = pools[i];
+            pool->quota = 1;
+        }
+    }
+
+    adjust_quota_gcd();
+    if (pool_strategy != POOL_LOADBALANCE) {
+        pool_strategy = POOL_LOADBALANCE;
+    }
     switch_pools(NULL);
 }
 
