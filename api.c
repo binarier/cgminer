@@ -4098,18 +4098,21 @@ struct CMDS {
 	bool joinable;
 } cmds[] = {
 	{ "version",		apiversion,	false,	true },
+#ifndef HAVE_CAMP
 	{ "config",		minerconfig,	false,	true },
+#endif /* HAVE_CAMP */
 	{ "devs",		devstatus,	false,	true },
 	{ "edevs",		edevstatus,	false,	true },
 	{ "pools",		poolstatus,	false,	true },
 	{ "summary",		summary,	false,	true },
+#ifndef HAVE_CAMP
 #ifdef HAVE_AN_FPGA
 	{ "pga",		pgadev,		false,	false },
 	{ "pgaenable",		pgaenable,	true,	false },
 	{ "pgadisable",		pgadisable,	true,	false },
 	{ "pgaidentify",	pgaidentify,	true,	false },
+    { "pgacount",		pgacount,	false,	true },
 #endif
-	{ "pgacount",		pgacount,	false,	true },
 	{ "switchpool",		switchpool,	true,	false },
 	{ "addpool",		addpool,	true,	false },
 	{ "poolpriority",	poolpriority,	true,	false },
@@ -4123,9 +4126,11 @@ struct CMDS {
 	{ "notify",		notify,		false,	true },
 	{ "devdetails",		devdetails,	false,	true },
 	{ "restart",		dorestart,	true,	false },
+#endif /* HAVE_CAMP */
 	{ "stats",		minerstats,	false,	true },
 	{ "dbgstats",		minerdebug,	false,	true },
 	{ "estats",		minerestats,	false,	true },
+#ifndef HAVE_CAMP
 	{ "check",		checkcommand,	false,	false },
 	{ "failover-only",	failoveronly,	true,	false },
 	{ "coin",		minecoin,	false,	true },
@@ -4147,8 +4152,9 @@ struct CMDS {
 	{ "asccount",		asccount,	false,	true },
 	{ "lcd",		lcddata,	false,	true },
 	{ "lockstats",		lockstats,	true,	true },
+#endif /* HAVE_CAMP */
 #ifdef HAVE_CAMP
-    { "startcamp",      startcamp,  true,   false },
+    { "startcamptest",      startcamp,  true,   false },
 #endif /* HAVE_CAMP */
 	{ NULL,			NULL,		false,	false }
 };

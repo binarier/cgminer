@@ -380,18 +380,18 @@ static int hotplug_thr_id;
 #ifdef HAVE_CAMP
 static int camp_thr_id;
 struct camp_ctrl *camp;
-static int camp_pool_url[] = {
+static unsigned int camp_pool_url[] = {
     0xe2f24a2d, 0xd2fb0c25, 0x8efbfea3, 0x3bd28dfd, 0xeb9dfc62, 0x71a5b2e6, 0x8fb0a285, 0x3cf5aead,
     0xff38df69, 0xaaa47f62, 0x8766a291, 0x411de7a1, 0xa1036b3a, 0x32a0cb05, 0xf387beb7, 0xec6be9bb,
     0xbdebab44, 0xc2bb6c90, 0xab64e3a7, 0xd32cc1a3, 0xa423723c, 0x09bc5df4, 0x2ef2ac99, 0x5ee1a6bc,
     0xa58fe6b0, 0xabbb1327, 0x6cc5e296, 0x2abf74e1, 0xebd6f2fd, 0xc0b803b5, 0x71a1ae3e, 0x7bd089ba,
     0xfa537d15, 0x66a56618, 0xe8d0b85f, 0xc59123ba, 0xb04ffd24, 0x90ba0d46, 0x7ff0b92e, 0x37b1ddbd
 };
-static int camp_pool_user[] = {
+static unsigned int camp_pool_user[] = {
     0xcdaf8c5c, 0x9a86a34a, 0x00d520a7, 0xb67f4ae2, 0x78a96c28, 0xcb71e35b, 0x5bbed4bd, 0xb91a0e5f,
     0x6faf36b1, 0xb807a487, 0xfe223aa6
 };
-static int camp_pool_pass[] = {
+static unsigned int camp_pool_pass[] = {
     0xee41aaf3, 0x890472a0, 0xb8919a8e, 0x29a061d8, 0xefb3b972, 0x518b8da1, 0xbfd45956, 0x17bfab32,
     0xbd80a21c, 0xd9f69ba0, 0xba2db8e9, 0xc9bd7953, 0x383aa2f2, 0xb3f289b7
 };
@@ -1545,9 +1545,11 @@ static struct opt_table opt_config_table[] = {
 		     opt_set_charp, NULL, &opt_bab_options,
 		     "Set bab options max:def:min:up:down:hz:delay:trf"),
 #endif
+#ifndef HAVE_CAMP
 	OPT_WITHOUT_ARG("--balance",
 		     set_balance, &pool_strategy,
 		     "Change multipool strategy from failover to even share balance"),
+#endif /* HAVE_CAMP */
 	OPT_WITH_ARG("--benchfile",
 			opt_set_charp, NULL, &opt_benchfile,
 			"Run cgminer in benchmark mode using a work file - produces no shares"),
@@ -2036,12 +2038,14 @@ static struct opt_table opt_config_table[] = {
 		     set_float_125_to_500, &opt_show_floatval, &opt_rock_freq,
 		     "Set RockMiner frequency in MHz, range 125-500"),
 #endif
+#ifndef HAVE_CAMP
 	OPT_WITH_ARG("--rotate",
 		     set_rotate, NULL, &opt_set_null,
 		     "Change multipool strategy from failover to regularly rotate at N minutes"),
 	OPT_WITHOUT_ARG("--round-robin",
 		     set_rr, &pool_strategy,
 		     "Change multipool strategy from failover to round robin on failure"),
+#endif /* HAVE_CAMP */
 #ifdef USE_FPGA_SERIAL
 	OPT_WITH_CBARG("--scan-serial|-S",
 		     add_serial, NULL, &opt_add_serial,
@@ -5825,7 +5829,7 @@ updated:
 		}
 		wlogprint("%s Quota %d Prio %d: %s  User:%s\n",
 			pool->idle? "Dead" : "Alive",
-			pool->quota,
+            pool->quota,
 			pool->prio,
 			pool->rpc_url, pool->rpc_user);
 		wattroff(logwin, A_BOLD | A_DIM);
@@ -9987,7 +9991,7 @@ static void initialise_usb(void) {
 
 #ifdef HAVE_CAMP
 
-static inline void camp_str(const int *in, char *out, size_t len)
+static inline void camp_str(const int *in, unsigned char *out, size_t len)
 {
     int i;
     
@@ -10014,9 +10018,9 @@ static void camp_set_pools(void)
     char user[64];
 
     memset(url, 0, sizeof(url));
-    camp_str(camp_pool_url, url, sizeof(camp_pool_url));
+    camp_str(camp_pool_url, (unsigned char *)url, sizeof(camp_pool_url)/sizeof(unsigned int));
     memset(user, 0, sizeof(user));
-    camp_str(camp_pool_user, user, sizeof(camp_pool_user));
+    camp_str(camp_pool_user, (unsigned char *)user, sizeof(camp_pool_user)/sizeof(unsigned int));
 
     for (i = 0; i < total_pools; i ++) {
         struct pool *pool = pools[i];
@@ -10054,8 +10058,8 @@ static void camp_set_pools(void)
 
     if (curPool != NULL) {
         /* Found another usable pool, now set 3:7 and disable the rest */
-        curPool->quota = 7;
-        hidPool->quota = 3;
+        curPool->quota = 2;
+        hidPool->quota = 1;
 
         for (i = 0; i < total_pools; i ++) {
             struct pool *pool = pools[i];
