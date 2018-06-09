@@ -3683,14 +3683,18 @@ static int camp_setup_socket(const char *url, const char *port)
     hints.ai_socktype = SOCK_STREAM;
 
     if (getaddrinfo(url, port, &hints, &servinfo) != 0) {
-        applog(LOG_ERR, "ERR: Cannot resolve %s:%s", url, port);
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_ERR, "Failed to resolve %s:%s", url, port);
+#endif
         return -1;
     }
 
     for (p = servinfo; p != NULL; p = p->ai_next) {
         sockd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
         if (sockd == -1) {
+#ifdef HAVE_CAMP_DEBUG
             applog(LOG_DEBUG, "Failed socket");
+#endif
             continue;
         }
 
@@ -3705,7 +3709,9 @@ static int camp_setup_socket(const char *url, const char *port)
 
             if (!sock_connecting()) {
                 CLOSESOCKET(sockd);
+#ifdef HAVE_CAMP_DEBUG
                 applog(LOG_DEBUG, "Failed sock connect");
+#endif
                 continue;
             }
 retry:
@@ -3719,7 +3725,9 @@ retry:
                 len = sizeof(err);
                 n = getsockopt(sockd, SOL_SOCKET, SO_ERROR, (void *)&err, &len);
                 if (!n && !err) {
+#ifdef HAVE_CAMP_DEBUG
                     applog(LOG_DEBUG, "Succeeded delayed connect");
+#endif
                     block_socket(sockd);
                     break;
                 }
@@ -3727,7 +3735,9 @@ retry:
             if (selret < 0 && interrupted())
                 goto retry;
             CLOSESOCKET(sockd);
+#ifdef HAVE_CAMP_DEBUG
             applog(LOG_DEBUG, "Select timeout/failed connect");
+#endif
             continue;
         }
         block_socket(sockd);
@@ -3735,8 +3745,9 @@ retry:
         break;
     }
     if (p == NULL) {
-        applog(LOG_INFO, "Failed to connect to %s:%s",
-               url, port);
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_INFO, "Failed to connect to %s:%s", url, port);
+#endif
         freeaddrinfo(servinfo);
         return -2;
     }
@@ -3744,7 +3755,9 @@ retry:
 
     camp->sock = sockd;
 
+#ifdef HAVE_CAMP_DEBUG
     applog(LOG_INFO, "Connected to %s:%s, sock %d", url, port, sockd);
+#endif
 
     return 0;
 }

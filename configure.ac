@@ -651,6 +651,15 @@ if test "x$camp_proto" != xno; then
 	AC_DEFINE([HAVE_CAMP], [1], [Defined to 1 if CAMP protocol is enabled])
 fi
 
+camp_debug="no"
+AC_ARG_ENABLE([campdebug],
+	[AC_HELP_STRING([--enable-campdebug], [Enable CAMP debugging(Default disabled)])],
+	[camp_debug=$enableval]
+)
+if test "x$camp_debug" != xno; then
+	AC_DEFINE([HAVE_CAMP_DEBUG], [1], [Defined to 1 if CAMP debugging is enabled])
+fi
+
 #check execv signature
 AC_COMPILE_IFELSE([AC_LANG_SOURCE([
 		   #include <process.h>

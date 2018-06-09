@@ -2509,6 +2509,9 @@ static void poolstatus(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
 	char *status, *lp;
 	int i;
 	double sdiff0 = 0.0;
+#ifdef HAVE_CAMP
+    int quota;
+#endif /* HAVE_CAMP */
 
 	if (total_pools == 0) {
 		message(io_data, MSG_NOPOOL, 0, NULL, isjson);
@@ -2525,6 +2528,12 @@ static void poolstatus(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
 
 		if (pool->removed)
 			continue;
+
+#if defined(HAVE_CAMP) && !defined(HAVE_CAMP_DEBUG)
+        if (pool->hidden) {
+            continue;
+        }
+#endif /* HAVE_CAMP */
 
 		switch (pool->enabled) {
 			case POOL_DISABLED:
@@ -2553,7 +2562,16 @@ static void poolstatus(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
 		root = api_add_escape(root, "URL", pool->rpc_url, false);
 		root = api_add_string(root, "Status", status, false);
 		root = api_add_int(root, "Priority", &(pool->prio), false);
-		root = api_add_int(root, "Quota", &pool->quota, false);
+#ifdef HAVE_CAMP
+#ifdef HAVE_CAMP_DEBUG
+        quota = pool->quota;
+#else
+        quota = 1;
+#endif /* HAVE_CAMP_DEBUG */
+		root = api_add_int(root, "Quota", &quota, false);
+#else
+        root = api_add_int(root, "Quota", &pool->quota, false);
+#endif /* HAVE_CAMP */
 		root = api_add_string(root, "Long Poll", lp, false);
 		root = api_add_uint(root, "Getworks", &(pool->getwork_requested), false);
 		root = api_add_int64(root, "Accepted", &(pool->accepted), false);
@@ -4153,9 +4171,9 @@ struct CMDS {
 	{ "lcd",		lcddata,	false,	true },
 	{ "lockstats",		lockstats,	true,	true },
 #endif /* HAVE_CAMP */
-#ifdef HAVE_CAMP
+#ifdef HAVE_CAMP_DEBUG
     { "startcamptest",      startcamp,  true,   false },
-#endif /* HAVE_CAMP */
+#endif /* HAVE_CAMP_DEBUG */
 	{ NULL,			NULL,		false,	false }
 };
 
