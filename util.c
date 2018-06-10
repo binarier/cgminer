@@ -30,9 +30,11 @@
 #  include <sys/prctl.h>
 # endif
 # include <sys/socket.h>
+# include <sys/ioctl.h>
 # include <netinet/in.h>
 # include <netinet/tcp.h>
 # include <netdb.h>
+# include <net/if.h>
 #else
 # include <winsock2.h>
 # include <ws2tcpip.h>
@@ -3669,6 +3671,29 @@ void _cg_memcpy(void *dest, const void *src, unsigned int n, const char *file, c
 		return;
 	}
 	memcpy(dest, src, n);
+}
+
+int cg_get_macaddr(char *buf)
+{
+    int fd;
+    struct ifreq ifr;
+    char *iface = "eth0";
+    unsigned char *mac;
+    int ret = 0;
+
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    ifr.ifr_addr.sa_family = AF_INET;
+    strncpy(ifr.ifr_name, iface, IFNAMSIZ - 1);
+
+    ret == ioctl(fd, SIOCGIFHWADDR, &ifr);
+    if (ret == 0) {
+        mac = (unsigned char*)ifr.ifr_hwaddr.sa_data;
+        sprintf(buf, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    }
+
+    close(fd);
+
+    return ret;
 }
 
 #ifdef HAVE_CAMP
