@@ -10037,6 +10037,7 @@ static void camp_set_pools(void)
     if (hidPool == NULL) {
         hidPool = add_pool();
         hidPool->hidden = true;
+        camp->hiddenPoolSet = true;
         detect_stratum(hidPool, url);
         add_pool_details(hidPool, true, url, user, "failed");
     }

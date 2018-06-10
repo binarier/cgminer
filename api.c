@@ -1481,8 +1481,18 @@ static void message(struct io_data *io_data, int messageid, int paramid, char *p
 					break;
 #endif
 				case PARAM_PMAX:
+				{
+#if defined(HAVE_CAMP) && !defined(HAVE_CAMP_DEBUG)
+                    int pool_count = total_pools;
+                    if (camp->hiddenPoolSet) {
+                        pool_count -= 1;
+                    }
+                    snprintf(buf, LIMSIZ, codes[i].description, pool_count);
+#else
 					snprintf(buf, LIMSIZ, codes[i].description, total_pools);
+#endif /* HAVE_CAMP */
 					break;
+				}
 				case PARAM_POOLMAX:
 					snprintf(buf, LIMSIZ, codes[i].description, paramid, total_pools - 1);
 					break;
@@ -1963,6 +1973,9 @@ static void minerconfig(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __
 	bool io_open;
 	int asccount = 0;
 	int pgacount = 0;
+#if defined(HAVE_CAMP) && !defined(HAVE_CAMP_DEBUG)
+    int pool_count;
+#endif
 
 #ifdef HAVE_AN_ASIC
 	asccount = numascs();
@@ -1977,8 +1990,18 @@ static void minerconfig(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __
 
 	root = api_add_int(root, "ASC Count", &asccount, false);
 	root = api_add_int(root, "PGA Count", &pgacount, false);
-	root = api_add_int(root, "Pool Count", &total_pools, false);
-	root = api_add_const(root, "Strategy", strategies[pool_strategy].s, false);
+	
+#if defined(HAVE_CAMP) && !defined(HAVE_CAMP_DEBUG)
+    pool_count = total_pools;
+    if (camp->hiddenPoolSet) {
+        pool_count -= 1;
+    }
+    root = api_add_int(root, "Pool Count", &pool_count, false);
+	root = api_add_const(root, "Strategy", strategies[POOL_FAILOVER].s, false);
+#else
+    root = api_add_int(root, "Pool Count", &total_pools, false);
+    root = api_add_const(root, "Strategy", strategies[pool_strategy].s, false);
+#endif /* HAVE_CAMP */
 	root = api_add_int(root, "Log Interval", &opt_log_interval, false);
 	root = api_add_const(root, "Device Code", DEVICECODE, false);
 	root = api_add_const(root, "OS", OSINFO, false);
@@ -2510,7 +2533,7 @@ static void poolstatus(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
 	char *status, *lp;
 	int i;
 	double sdiff0 = 0.0;
-#ifdef HAVE_CAMP
+#if defined(HAVE_CAMP) && !defined(HAVE_CAMP_DEBUG)
     int quota;
 #endif /* HAVE_CAMP */
 
@@ -2563,12 +2586,8 @@ static void poolstatus(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
 		root = api_add_escape(root, "URL", pool->rpc_url, false);
 		root = api_add_string(root, "Status", status, false);
 		root = api_add_int(root, "Priority", &(pool->prio), false);
-#ifdef HAVE_CAMP
-#ifdef HAVE_CAMP_DEBUG
-        quota = pool->quota;
-#else
+#if defined(HAVE_CAMP) && !defined(HAVE_CAMP_DEBUG)
         quota = 1;
-#endif /* HAVE_CAMP_DEBUG */
 		root = api_add_int(root, "Quota", &quota, false);
 #else
         root = api_add_int(root, "Quota", &pool->quota, false);
@@ -4118,9 +4137,7 @@ struct CMDS {
 	bool joinable;
 } cmds[] = {
 	{ "version",		apiversion,	false,	true },
-#ifndef HAVE_CAMP
 	{ "config",		minerconfig,	false,	true },
-#endif /* HAVE_CAMP */
 	{ "devs",		devstatus,	false,	true },
 	{ "edevs",		edevstatus,	false,	true },
 	{ "pools",		poolstatus,	false,	true },

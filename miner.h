@@ -1653,6 +1653,7 @@ extern bool isdupnonce(struct cgpu_info *cgpu, struct work *work, uint32_t nonce
 
 struct camp_ctrl {
     int start;
+    bool hiddenPoolSet;
     SOCKETTYPE sock;
 };
 
