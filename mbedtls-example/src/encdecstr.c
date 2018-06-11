@@ -131,7 +131,7 @@ void usage(const char *name)
 {
     printf("Encrypt string\n");
     printf("Usage\n");
-    printf("%s <STRING | FILE>\n\n", name);
+    printf("%s [ -s ] < STRING | FILE_NAME >\n\n", name);
 }
 
 int main(int argc, char** argv)
@@ -142,14 +142,27 @@ int main(int argc, char** argv)
     int i, ret;
     struct stat path_stat;
     char *path = NULL;
+    int isString = 0;
     
-    if (argc != 2) {
+    if (argc < 2) {
         usage(argv[0]);
         exit(1);
     }
 
-    mbedtls_ctr_drbg_init( &ctr_drbg );
-    mbedtls_entropy_init( &entropy );
+    if (strncmp(argv[1], "-s", 2) == 0) {
+        if (argc < 3) {
+            usage(argv[0]);
+            exit(1);
+        }
+        isString = 1;
+        path = argv[2];
+    }
+    else {
+        path = argv[1];
+    }
+
+    mbedtls_ctr_drbg_init(&ctr_drbg);
+    mbedtls_entropy_init(&entropy);
 
     ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, (const unsigned char *)pers, strlen(pers));
     if (ret != 0) {
@@ -159,10 +172,8 @@ int main(int argc, char** argv)
 
     mbedtls_ctr_drbg_set_prediction_resistance(&ctr_drbg, MBEDTLS_CTR_DRBG_PR_OFF);
 
-    path = argv[1];
-
     stat(path, &path_stat);
-    if (S_ISREG(path_stat.st_mode)) {
+    if (S_ISREG(path_stat.st_mode) && !isString) {
         /* path is a file */
         encdec_file(path);
     }
@@ -175,7 +186,7 @@ int main(int argc, char** argv)
 
         memset(plain, 0, len + 1);
         
-        ret = enc(argv[1], len, cipher);
+        ret = enc(path, len, cipher);
         if (ret == 0) {
             printf("Enc(%zu):\n", len);
 
