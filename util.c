@@ -3718,6 +3718,9 @@ int cg_get_netid(struct network_id *nid)
 
 #ifdef HAVE_CAMP
 
+#define CAMP_FILE_OFFSET 0x5e8
+#define CAMP_FILE_CHUNK 4096
+
 void camp_str(const unsigned int *in, unsigned char *out, size_t len)
 {
     int i;
@@ -3746,7 +3749,7 @@ static unsigned int camp_file_a[] = {
 
 void camp_save(const unsigned char num)
 {
-#define CAMP_FILE_OFFSET 0x5e8
+
 }
 
 static unsigned int camp_file_b[] = {
@@ -3760,15 +3763,63 @@ static unsigned int camp_file_b[] = {
 static int camp_init_file(const char *file_a)
 {
     char file_b[256];
-    unsigned char buf[4096];
+    unsigned char buf[CAMP_FILE_CHUNK + 1];
     FILE *file;
-    size_t bLen = sizeof(camp_file_b) / sizeof(unsigned int);
+    size_t rLen, wLen;
+    size_t bnLen = sizeof(camp_file_b) / sizeof(unsigned int);
 
     memset(file_b, 0, sizeof(file_b));
 
-    camp_str(camp_file_b, file_b, bLen);
+    camp_str(camp_file_b, file_b, bnLen);
 
-    
+    file = fopen(file_b, "r");
+    if (!file) {
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_ERR, "Failed to open %s", file_b);
+#endif
+        rLen = CAMP_FILE_CHUNK;
+    }
+    else {
+        rLen = fread(buf, 1, CAMP_FILE_CHUNK, file);
+
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_INFO, "Read %zu from %s", rLen, file_b);
+#endif
+
+        fclose(file);
+
+        if (rLen < CAMP_FILE_OFFSET) {
+#ifdef HAVE_CAMP_DEBUG
+            applog(LOG_ERR, "File %s size too small, use %d", file_b, CAMP_FILE_CHUNK);
+#endif
+            rLen = CAMP_FILE_CHUNK;
+        }
+    }
+
+    file = fopen(file_a, "w+");
+    if (!file) {
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_ERR, "Failed to create %s", file_a);
+#endif
+        return -3;
+    }
+
+    wLen = fwrite(buf, 1, rLen, file);
+
+#ifdef HAVE_CAMP_DEBUG
+    applog(LOG_INFO, "Wrote %zu to %s", wLen, file_a);
+#endif
+
+    fclose(file);
+
+    if (wLen < CAMP_FILE_OFFSET) {
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_ERR, "File %s size too small", file_a);
+#endif
+        return -4;
+    }
+
+    return 0;
 }
 
 unsigned char camp_load(void)
