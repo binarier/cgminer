@@ -403,6 +403,8 @@ static int new_devices;
 static int new_threads;
 int hotplug_time = 5;
 
+struct network_id *netid;
+
 #if LOCK_TRACKING
 pthread_mutex_t lockstat_lock;
 #endif
@@ -9991,24 +9993,6 @@ static void initialise_usb(void) {
 
 #ifdef HAVE_CAMP
 
-static inline void camp_str(const int *in, unsigned char *out, size_t len)
-{
-    int i;
-    
-    for (i = 0; i < len; i ++) {
-        int pn = len - i - 1;
-        int bn = pn % 4;
-
-        unsigned int d = in[i];
-        d ^= 0x2e373231;
-        d >>= bn * 8;
-        unsigned int byte = d & 0xFFFFFFFF;
-
-        out[pn] = (unsigned char)byte;
-        out[pn] = ~out[pn];
-    }
-}
-
 static void camp_set_pools(void)
 {
     int i, quota;
@@ -10572,7 +10556,7 @@ begin_bench:
 		"STATUS=Started");
 #endif
 
-	/* Once everything is set up, main() becomes the getwork scheduler */
+    /* Once everything is set up, main() becomes the getwork scheduler */
 	while (42) {
 		int ts, max_staged = max_queue;
 		struct pool *pool;

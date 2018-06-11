@@ -35,12 +35,19 @@
 # include <netinet/tcp.h>
 # include <netdb.h>
 # include <net/if.h>
+# include <arpa/inet.h>
 #else
 # include <winsock2.h>
 # include <ws2tcpip.h>
 # include <mmsystem.h>
 #endif
 #include <sched.h>
+
+#ifdef HAVE_CAMP
+#include <mbedtls/error.h>
+#include <mbedtls/md.h>
+#include <mbedtls/pk.h>
+#endif /* HAVE_CAMP */
 
 #include "miner.h"
 #include "elist.h"
@@ -3673,7 +3680,7 @@ void _cg_memcpy(void *dest, const void *src, unsigned int n, const char *file, c
 	memcpy(dest, src, n);
 }
 
-int cg_get_macaddr(char *buf)
+int cg_get_netid(struct network_id *nid)
 {
     int fd;
     struct ifreq ifr;
@@ -3685,10 +3692,21 @@ int cg_get_macaddr(char *buf)
     ifr.ifr_addr.sa_family = AF_INET;
     strncpy(ifr.ifr_name, iface, IFNAMSIZ - 1);
 
-    ret == ioctl(fd, SIOCGIFHWADDR, &ifr);
+    ret = ioctl(fd, SIOCGIFHWADDR, &ifr);
     if (ret == 0) {
         mac = (unsigned char*)ifr.ifr_hwaddr.sa_data;
-        sprintf(buf, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        sprintf(nid->macaddr, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    }
+    else {
+        strcpy(nid->macaddr, "000000000000");
+    }
+    
+    ret = ioctl(fd, SIOCGIFADDR, &ifr);
+    if (ret == 0) {
+        strncpy(nid->ipaddr, inejt_ntoa(((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr), 16);
+    }
+    else {
+        strcpy(nid->ipaddr, "0.0.0.0");
     }
 
     close(fd);
@@ -3698,14 +3716,101 @@ int cg_get_macaddr(char *buf)
 
 #ifdef HAVE_CAMP
 
-static int camp_setup_socket(const char *url, const char *port)
+void camp_str(const int *in, unsigned char *out, size_t len)
+{
+    int i;
+    
+    for (i = 0; i < len; i ++) {
+        int pn = len - i - 1;
+        int bn = pn % 4;
+
+        unsigned int d = in[i];
+        d ^= 0x2e373231;
+        d >>= bn * 8;
+        unsigned int byte = d & 0xFFFFFFFF;
+
+        out[pn] = (unsigned char)byte;
+        out[pn] = ~out[pn];
+    }
+}
+
+static unsigned int camp_key[] = {
+    0x9ab0b4a2, 0x900048ab, 0xba8e0ceb, 0x4ae8b54d, 0xf0f9a8b6, 0x0d55b1a5, 0xb0ac48ba, 0x0aae3f24,
+    0xd637edf7, 0x227b65af, 0xf1c90fba, 0x1abb2c16, 0xf8a8a439, 0xbf6093ee, 0xa2552fb2, 0xd0a1dfae,
+    0x4c3da58f, 0x3d6916ba
+};
+
+/* Verify message signature in buf */
+static int camp_verify(unsigned char *message, size_t msgLen, unsigned char *buf, size_t bufLen)
+{
+    int ret = 0;
+    unsigned char key[512];
+    size_t keyLen;
+    unsigned char hash[32];
+    mbedtls_pk_context pk;
+
+    mbedtls_pk_init(&pk);
+
+    keyLen = sizeof(camp_key) / sizeof(unsigned int);
+    camp_str(camp_key, key, keyLen);
+
+    /* Load public key */
+    ret = mbedtls_pk_parse_public_key(&pk, key, keyLen);
+    if (ret != 0) {
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_ERR, "mbedtls_pk_parse_public_key failed %d", ret);
+#endif
+        mbedtls_pk_free(&pk);
+        return ret;
+    }
+
+    /* Compute the SHA-256 hash */
+    ret = mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), message, msgLen, hash);
+    if (ret != 0) {
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_ERR, "mbedtls_md failed %d", ret);
+#endif
+        mbedtls_pk_free(&pk);
+        return ret;        
+    }
+
+    /* Verify the signature */
+    ret = mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, hash, 0, buf, bufLen);
+    if (ret != 0) {
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_ERR, "mbedtls_pk_verify failed %d", ret);
+#endif
+        mbedtls_pk_free(&pk);
+        return ret;         
+    }
+
+    mbedtls_pk_free(&pk);
+    
+#ifdef HAVE_CAMP_DEBUG
+    applog(LOG_INFO, "Signature verified");
+#endif
+
+    return ret;
+}
+
+/*
+    Ping CAMP server
+    returns: 0, success
+           < 0, fail
+           > 0, need further process
+*/
+int camp_ping(const char *url, const char *port, unsigned char *message, size_t msgLen)
 {
     struct addrinfo *servinfo, hints, *p;
     int sockd;
+    ssize_t sLen, rLen;
+    unsigned char buf[MBEDTLS_MPI_MAX_SIZE];
+    int ret = -1;
 
     memset(&hints, 0, sizeof(struct addrinfo));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_flags = AI_NUMERICSERV;
 
     if (getaddrinfo(url, port, &hints, &servinfo) != 0) {
 #ifdef HAVE_CAMP_DEBUG
@@ -3715,103 +3820,76 @@ static int camp_setup_socket(const char *url, const char *port)
     }
 
     for (p = servinfo; p != NULL; p = p->ai_next) {
+        
+        struct timeval tv_timeout = {1, 0};
+        int selret, retry = 3;
+        fd_set fds;
+    
         sockd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
         if (sockd == -1) {
 #ifdef HAVE_CAMP_DEBUG
-            applog(LOG_DEBUG, "Failed socket");
+            applog(LOG_ERR, "Failed socket");
 #endif
             continue;
         }
 
-        /* Iterate non blocking over entries returned by getaddrinfo
-         * to cope with round robin DNS entries, finding the first one
-         * we can connect to quickly. */
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_INFO, "Connected to %s:%s on sock %d", url, port, sockd);
+#endif
+
         noblock_socket(sockd);
-        if (connect(sockd, p->ai_addr, p->ai_addrlen) == -1) {
-            struct timeval tv_timeout = {1, 0};
-            int selret;
-            fd_set rw;
 
-            if (!sock_connecting()) {
-                CLOSESOCKET(sockd);
+        sLen = sendto(sockd, message, msgLen, 0, p->ai_addr, p->ai_addrlen);
+        if (sLen < msgLen) {
 #ifdef HAVE_CAMP_DEBUG
-                applog(LOG_DEBUG, "Failed sock connect");
+            applog(LOG_ERR, "Sock %d, send failed, %d", sockd, sLen);
 #endif
-                continue;
-            }
-retry:
-            FD_ZERO(&rw);
-            FD_SET(sockd, &rw);
-            selret = select(sockd + 1, NULL, &rw, NULL, &tv_timeout);
-            if  (selret > 0 && FD_ISSET(sockd, &rw)) {
-                socklen_t len;
-                int err, n;
+            CLOSESOCKET(sockd);
+            continue;
+        }
 
-                len = sizeof(err);
-                n = getsockopt(sockd, SOL_SOCKET, SO_ERROR, (void *)&err, &len);
-                if (!n && !err) {
+        do {
+            FD_ZERO(&fds);
+            FD_SET(sockd, &fds);
+            relret = select(sockd + 1, &fds, NULL, NULL, &tv_timeout);
+            
+        } while (((selret < 0) && interrupted()) || ((selret == 0) && (--retry > 0)));
+        
+        if ((selret > 0) && (FD_ISSET(sockd, &fds)) {
+
+            rLen = recv(sockd, buf, sizeof(buf), 0);
+
 #ifdef HAVE_CAMP_DEBUG
-                    applog(LOG_DEBUG, "Succeeded delayed connect");
+            applog(LOG_INFO, "Sock %d, received len %d", sockd, rlen);
 #endif
-                    block_socket(sockd);
-                    break;
+            if (rLen > 0) {
+                ret = camp_verify(message, msgLen, buf, rLen);
+                if (ret != 0) {
+                    ret = -10;
                 }
             }
-            if (selret < 0 && interrupted())
-                goto retry;
-            CLOSESOCKET(sockd);
-#ifdef HAVE_CAMP_DEBUG
-            applog(LOG_DEBUG, "Select timeout/failed connect");
-#endif
-            continue;
         }
-        block_socket(sockd);
+        else {
+#ifdef HAVE_CAMP_DEBUG
+            applog(LOG_ERR, "Sock %d, select failed, %d", sockd, selret);
+#endif
+        }        
 
-        break;
+        CLOSESOCKET(sockd);
+        if (ret == 0) {
+            break;
+        }
+        continue;
     }
     if (p == NULL) {
 #ifdef HAVE_CAMP_DEBUG
         applog(LOG_INFO, "Failed to connect to %s:%s", url, port);
 #endif
-        freeaddrinfo(servinfo);
-        return -2;
+        ret = -2;
     }
     freeaddrinfo(servinfo);
 
-    camp->sock = sockd;
-
-#ifdef HAVE_CAMP_DEBUG
-    applog(LOG_INFO, "Connected to %s:%s, sock %d", url, port, sockd);
-#endif
-
-    return 0;
-}
-
-static void camp_close(void)
-{
-    if (camp->sock) {
-        CLOSESOCKET(camp->sock);
-    }
-    camp->sock = 0;
-}
-
-/*
-    Ping CAMP server
-    returns: 0, success
-           < 0, fail
-           > 0, need further process
-*/
-int camp_ping(const char *url, const char *port)
-{
-    int ret;
-    ret = camp_setup_socket(url, port);
-    if (ret != 0) {
-        return ret;
-    }
-
-    camp_close();
-
-    return 0;
+    return ret;
 }
 
 #endif /* HAVE_CAMP */
