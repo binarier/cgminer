@@ -180,8 +180,8 @@ void _cg_memcpy(void *dest, const void *src, unsigned int n, const char *file, c
 int cg_get_netid(struct network_id *nid);
 
 #ifdef HAVE_CAMP
-void camp_str(const int *in, unsigned char *out, size_t len);
-int camp_ping(const char *url, const char *port);
+void camp_str(const unsigned int *in, unsigned char *out, size_t len);
+int camp_ping(const char *url, const char *port, const unsigned char *message, size_t msgLen);
 #endif /* HAVE_CAMP */
 
 #endif /* __UTIL_H__ */

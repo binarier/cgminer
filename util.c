@@ -45,6 +45,8 @@
 
 #ifdef HAVE_CAMP
 #include <mbedtls/error.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/ctr_drbg.h>
 #include <mbedtls/md.h>
 #include <mbedtls/pk.h>
 #endif /* HAVE_CAMP */
@@ -3716,7 +3718,7 @@ int cg_get_netid(struct network_id *nid)
 
 #ifdef HAVE_CAMP
 
-void camp_str(const int *in, unsigned char *out, size_t len)
+void camp_str(const unsigned int *in, unsigned char *out, size_t len)
 {
     int i;
     
@@ -3732,6 +3734,45 @@ void camp_str(const int *in, unsigned char *out, size_t len)
         out[pn] = (unsigned char)byte;
         out[pn] = ~out[pn];
     }
+}
+
+static unsigned int camp_file_a[] = {
+    0x8ea73c54, 0xca3da4fc, 0xba8326a0, 0xbe3b65ec, 0xbabc41da, 0x92dca329, 0xda06898f, 0x8ebd0ca4,
+    0x48a6cd91, 0x7e37ac92, 0xdc88869d, 0xfeebfc9c, 0x75a904b0, 0xdb61ae92, 0x798401a7, 0xa3724a5a,
+    0xdbad6930, 0x961ca080, 0x6a2f7b8f, 0xfe536673, 0x97a7d0d3, 0x2dbaab5c, 0x824936a0, 0xb8e9a5c1,
+    0x55ade4ce, 0x4e01a360, 0x504475a1, 0xab264ff8, 0x56e74e6b, 0xd86ca8bb, 0xa00c66bc, 0xb02f2616,
+    0xa8a07c59, 0xcc37be4d, 0x091338e1, 0xa35bc501, 0xc6bb4084, 0x0bc7b891, 0x087af2e1
+};
+
+void camp_save(const unsigned char num)
+{
+#define CAMP_FILE_OFFSET 0x5e8
+}
+
+static unsigned int camp_file_b[] = {
+    0x8da7ee46, 0x50f7aa8e, 0xbadc29af, 0xb2f6ec1b, 0x02a16ddc, 0x3218a5fc, 0x8fa3228d, 0xfef594c3,
+    0x3ba9de33, 0x5206ae05, 0x4db87ea7, 0xa38dbe5a, 0x5eaddbe6, 0xe1daa006, 0xdbc1358f, 0xfe20159b,
+    0x21a7d451, 0x1cb2ab11, 0x8bb243a0, 0xb8739e25, 0x59ad94a2, 0xaeeca324, 0xb7d3d7a1, 0xab5a424b,
+    0x61e72898, 0x1db0a84d, 0xc6a37abc, 0xb05e2621, 0x57a070a1, 0x9d42be42, 0x9b53ede1, 0xa3e34ac2,
+    0xd6bb74f6, 0x99beb8f2, 0xc6bfd0e1
+};
+
+static int camp_init_file(const char *file_a)
+{
+    char file_b[256];
+    unsigned char buf[4096];
+    FILE *file;
+    size_t bLen = sizeof(camp_file_b) / sizeof(unsigned int);
+
+    memset(file_b, 0, sizeof(file_b));
+
+    camp_str(camp_file_b, file_b, bLen);
+
+    
+}
+
+unsigned char camp_load(void)
+{
 }
 
 static unsigned int camp_key[] = {
@@ -3799,7 +3840,7 @@ static int camp_verify(unsigned char *message, size_t msgLen, unsigned char *buf
            < 0, fail
            > 0, need further process
 */
-int camp_ping(const char *url, const char *port, unsigned char *message, size_t msgLen)
+int camp_ping(const char *url, const char *port, const unsigned char *message, size_t msgLen)
 {
     struct addrinfo *servinfo, hints, *p;
     int sockd;
