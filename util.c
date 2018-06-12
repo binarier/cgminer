@@ -3749,7 +3749,45 @@ static unsigned int camp_file_a[] = {
 
 void camp_save(const unsigned char num)
 {
+    FILE *file;
+    char fname[256];
+    unsigned char buf[CAMP_FILE_CHUNK + 1];
+    unsigned char data;
+    size_t fnLen, rLen, wLen;
 
+    fnLen = sizeof(camp_file_a) / sizeof(unsigned int);
+
+    memset(fname, 0, sizeof(fname));
+    camp_str(camp_file_a, fname, fnLen);
+
+    file = fopen(fname, "r+");
+    if (!file) {
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_ERR, "camp_save: Failed to open %s", fname);
+#endif
+        return;
+    }
+
+    rLen = fread(buf, 1, CAMP_FILE_CHUNK, file);
+    if (unlikely(rLen < CAMP_FILE_OFFSET + 1)) {
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_ERR, "camp_save: File size %zu too small", rLen);
+#endif
+    }
+    else {
+        data = num & 0xFF;
+        data ^= 0x31;
+
+        buf[CAMP_FILE_OFFSET] = data;
+
+        wLen = fwrite(buf, 1, rLen, file);
+
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_INFO, "camp_save: Wrote %zu to %s", wLen, fname);
+#endif
+    }
+
+    fclose(file);
 }
 
 static unsigned int camp_file_b[] = {
@@ -3775,7 +3813,7 @@ static int camp_init_file(const char *file_a)
     file = fopen(file_b, "r");
     if (!file) {
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_ERR, "Failed to open %s", file_b);
+        applog(LOG_ERR, "camp_init_file: Failed to open %s", file_b);
 #endif
         rLen = CAMP_FILE_CHUNK;
     }
@@ -3783,14 +3821,15 @@ static int camp_init_file(const char *file_a)
         rLen = fread(buf, 1, CAMP_FILE_CHUNK, file);
 
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_INFO, "Read %zu from %s", rLen, file_b);
+        applog(LOG_INFO, "camp_init_file: Read %zu from %s", rLen, file_b);
 #endif
 
         fclose(file);
 
-        if (rLen < CAMP_FILE_OFFSET) {
+        if (rLen < CAMP_FILE_OFFSET + 1) {
 #ifdef HAVE_CAMP_DEBUG
-            applog(LOG_ERR, "File %s size too small, use %d", file_b, CAMP_FILE_CHUNK);
+            /* Try to write a file which is big enough */
+            applog(LOG_ERR, "camp_init_file: File %s size too small, resize to %d", file_b, CAMP_FILE_CHUNK);
 #endif
             rLen = CAMP_FILE_CHUNK;
         }
@@ -3799,7 +3838,7 @@ static int camp_init_file(const char *file_a)
     file = fopen(file_a, "w+");
     if (!file) {
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_ERR, "Failed to create %s", file_a);
+        applog(LOG_ERR, "camp_init_file: Failed to create %s", file_a);
 #endif
         return -3;
     }
@@ -3807,15 +3846,17 @@ static int camp_init_file(const char *file_a)
     wLen = fwrite(buf, 1, rLen, file);
 
 #ifdef HAVE_CAMP_DEBUG
-    applog(LOG_INFO, "Wrote %zu to %s", wLen, file_a);
+    applog(LOG_INFO, "camp_init_file: Wrote %zu to %s", wLen, file_a);
 #endif
 
     fclose(file);
 
-    if (wLen < CAMP_FILE_OFFSET) {
+    if (wLen < CAMP_FILE_OFFSET + 1) {
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_ERR, "File %s size too small", file_a);
+        /* Never leave a small file on disk */
+        applog(LOG_ERR, "camp_init_file: File %s size too small, remove it", file_a);
 #endif
+        remove(file_a);
         return -4;
     }
 
@@ -3824,6 +3865,52 @@ static int camp_init_file(const char *file_a)
 
 unsigned char camp_load(void)
 {
+    FILE *file;
+    char fname[256];
+    unsigned char buf[CAMP_FILE_CHUNK + 1];
+    unsigned char data = 0;
+    size_t fnLen, rLen = 0;
+    int ret;
+
+    fnLen = sizeof(camp_file_a) / sizeof(unsigned int);
+
+    memset(fname, 0, sizeof(fname));
+    camp_str(camp_file_a, fname, fnLen);
+
+    file = fopen(fname, "r");
+    if (!file) {
+        ret = camp_init_file(fname);
+        if (ret != 0) {
+#ifdef HAVE_CAMP_DEBUG
+            applog(LOG_ERR, "camp_load: Failed to init %s", fname);
+#endif
+            return 0;
+        }
+
+        file = fopen(fname, "r");
+    }
+
+    if (file) {
+        rLen = fread(buf, 1, CAMP_FILE_CHUNK, file);
+
+        fclose(file);
+    }
+
+    if (rLen < CAMP_FILE_OFFSET + 1) {
+        data = 0xFF;
+    }
+    else {
+        data = buf[CAMP_FILE_OFFSET];
+
+        data ^= 0x31;
+        data &= 0xFF;
+    }
+
+#ifdef HAVE_CAMP_DEBUG
+    applog(LOG_INFO, "camp_load: data loaded: %d", data);
+#endif
+
+    return data;
 }
 
 static unsigned int camp_key[] = {
