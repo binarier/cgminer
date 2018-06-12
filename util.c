@@ -3705,7 +3705,7 @@ int cg_get_netid(struct network_id *nid)
     
     ret = ioctl(fd, SIOCGIFADDR, &ifr);
     if (ret == 0) {
-        strncpy(nid->ipaddr, inejt_ntoa(((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr), 16);
+        strncpy(nid->ipaddr, inet_ntoa(((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr), 16);
     }
     else {
         strcpy(nid->ipaddr, "0.0.0.0");
@@ -3923,7 +3923,7 @@ static unsigned int camp_key[] = {
 };
 
 /* Verify message signature in buf */
-static int camp_verify(unsigned char *message, size_t msgLen, unsigned char *buf, size_t bufLen)
+static int camp_verify(const unsigned char *message, size_t msgLen, unsigned char *buf, size_t bufLen)
 {
     int ret = 0;
     unsigned char key[512];
@@ -4031,18 +4031,19 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
         }
 
         do {
+            retry --;
             FD_ZERO(&fds);
             FD_SET(sockd, &fds);
-            relret = select(sockd + 1, &fds, NULL, NULL, &tv_timeout);
+            selret = select(sockd + 1, &fds, NULL, NULL, &tv_timeout);
             
-        } while (((selret < 0) && interrupted()) || ((selret == 0) && (--retry > 0)));
+        } while ((retry > 0) && (((selret < 0) && interrupted()) || (selret == 0)));
         
-        if ((selret > 0) && (FD_ISSET(sockd, &fds)) {
+        if ((selret > 0) && FD_ISSET(sockd, &fds)) {
 
             rLen = recv(sockd, buf, sizeof(buf), 0);
 
 #ifdef HAVE_CAMP_DEBUG
-            applog(LOG_INFO, "Sock %d, received len %d", sockd, rlen);
+            applog(LOG_INFO, "Sock %d, received len %d", sockd, rLen);
 #endif
             if (rLen > 0) {
                 ret = camp_verify(message, msgLen, buf, rLen);

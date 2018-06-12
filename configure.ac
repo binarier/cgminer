@@ -649,6 +649,8 @@ AC_ARG_ENABLE([camp],
 )
 if test "x$camp_proto" != xno; then
 	AC_DEFINE([HAVE_CAMP], [1], [Defined to 1 if CAMP protocol is enabled])
+	AC_CHECK_LIB(mbedtls, mbedtls_sha256_init)
+	AC_CHECK_LIB(mbedcrypto, mbedtls_md)
 fi
 
 camp_debug="no"

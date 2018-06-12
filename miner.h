@@ -1649,11 +1649,6 @@ extern void dupalloc(struct cgpu_info *cgpu, int timelimit);
 extern void dupcounters(struct cgpu_info *cgpu, uint64_t *checked, uint64_t *dups);
 extern bool isdupnonce(struct cgpu_info *cgpu, struct work *work, uint32_t nonce);
 
-struct network_id {
-    char macaddr[16];
-    char ipaddr[32];
-};
-
 #ifdef HAVE_CAMP
 
 struct camp_ctrl {
