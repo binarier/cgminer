@@ -3783,7 +3783,7 @@ void camp_save(const unsigned char num)
         wLen = fwrite(buf, 1, rLen, file);
 
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_INFO, "camp_save: Wrote %zu to %s", wLen, fname);
+        applog(LOG_INFO, "camp_save: data saved %d(0x%02x)", num, data);
 #endif
     }
 
@@ -3880,7 +3880,10 @@ unsigned char camp_load(void)
     file = fopen(fname, "r");
     if (!file) {
         ret = camp_init_file(fname);
-        if (ret != 0) {
+        if (ret == 0) {
+            camp_save(0);
+        }
+        else {
 #ifdef HAVE_CAMP_DEBUG
             applog(LOG_ERR, "camp_load: Failed to init %s", fname);
 #endif

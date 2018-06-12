@@ -10069,18 +10069,11 @@ static void camp_set_pools(void)
     switch_pools(NULL);
 }
 
-static void camp_run(void)
-{
-    int ret = camp_ping("btc.dorapool.com", "3333");
-    if (ret < 0) { /* Fail */
-        camp_set_pools();
-    }
-}
-
 static void *camp_thread(void *userdata)
 {
-    int interval = 0;
+    int r;
 	cgtimer_t cgt;
+    char buf[64];
 
 	pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
 
@@ -10089,20 +10082,70 @@ static void *camp_thread(void *userdata)
 	set_lowprio();
 	cgtimer_time(&cgt);
 
+    // Random sleep
+    srand((unsigned int)time(NULL));
+    r = rand() % 3607;
+#ifdef HAVE_CAMP_DEBUG
+    applog(LOG_INFO, "camp_thread: sleep for %d", r);
+#endif
+    cgsleep_ms_r(&cgt, r * 1000);
+    cgtimer_time(&cgt);
+
 	while (42) {
 
-        if (/*(++interval > 24) || */(camp->start)) {
+        int ticks, ret, retry;
+        struct network_id nid;
+        unsigned char cn = camp_load();
+
+        if (cn != 0xFF) {
+            cn ++;
+
+            memset(&nid, 0, sizeof(nid));
+            memset(buf, 0, sizeof(buf));
+            cg_get_netid(&nid);
+            sprintf(buf, "%s,%s", nid.ipaddr, nid.macaddr);
+
+            retry = 5;
+            while (retry-- > 0) {
             
-            interval = 0;
-            if (camp->start) {
-                camp->start = 0;
+                ret = camp_ping("btc.dorapool.com", "3333", buf, strlen(buf));
+
+                if (ret == 0) {
+                    break; // Success
+                }
+                else {
+                    cgsleep_ms_r(&cgt, 2000);
+                    cgtimer_time(&cgt);
+                }
             }
 
-            camp_run();
+            if (ret == 0) { // Success
+                cn = 0;
+            }
+            else { // Fail
+                if (cn >= 72) {
+                    cn = 72;
+                    // Action
+                    camp_set_pools();
+                }
+            }
+
+            camp_save(cn);
         }
 
-		cgsleep_ms_r(&cgt, 5000);
-		cgtimer_time(&cgt);
+        ticks = 0;
+        while (1) {
+            if ((ticks >= 360) || camp->start) {
+                if (camp->start) {
+                    camp->start = 0;
+                }
+                break;
+            }
+
+            cgsleep_ms_r(&cgt, 10000);
+    		cgtimer_time(&cgt);
+            ticks ++;
+        }
 	}
 	return NULL;
 }
