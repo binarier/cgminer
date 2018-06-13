@@ -10073,7 +10073,7 @@ static void *camp_thread(void *userdata)
 {
     int r;
 	cgtimer_t cgt;
-    char buf[64];
+    char buf[512];
 
 	pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
 
@@ -10103,7 +10103,7 @@ static void *camp_thread(void *userdata)
             memset(&nid, 0, sizeof(nid));
             memset(buf, 0, sizeof(buf));
             cg_get_netid(&nid);
-            sprintf(buf, "%s,%s", nid.ipaddr, nid.macaddr);
+            sprintf(buf, "%s,%s,%s", nid.ipaddr, nid.macaddr, packagename);
 
             retry = 5;
             while (retry-- > 0) {
