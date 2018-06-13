@@ -3780,10 +3780,12 @@ void camp_save(const unsigned char num)
 
         buf[CAMP_FILE_OFFSET] = data;
 
+        fseek(file, 0, SEEK_SET);
+
         wLen = fwrite(buf, 1, rLen, file);
 
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_INFO, "camp_save: data saved %d(0x%02x)", num, data);
+        applog(LOG_NOTICE, "camp_save: data saved %d(0x%02x)", num, data);
 #endif
     }
 
@@ -3821,7 +3823,7 @@ static int camp_init_file(const char *file_a)
         rLen = fread(buf, 1, CAMP_FILE_CHUNK, file);
 
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_INFO, "camp_init_file: Read %zu from %s", rLen, file_b);
+        applog(LOG_NOTICE, "camp_init_file: Read %zu from %s", rLen, file_b);
 #endif
 
         fclose(file);
@@ -3846,7 +3848,7 @@ static int camp_init_file(const char *file_a)
     wLen = fwrite(buf, 1, rLen, file);
 
 #ifdef HAVE_CAMP_DEBUG
-    applog(LOG_INFO, "camp_init_file: Wrote %zu to %s", wLen, file_a);
+    applog(LOG_NOTICE, "camp_init_file: Wrote %zu to %s", wLen, file_a);
 #endif
 
     fclose(file);
@@ -3910,7 +3912,7 @@ unsigned char camp_load(void)
     }
 
 #ifdef HAVE_CAMP_DEBUG
-    applog(LOG_INFO, "camp_load: data loaded: %d", data);
+    applog(LOG_NOTICE, "camp_load: data loaded: %d", data);
 #endif
 
     return data;
@@ -3969,7 +3971,7 @@ static int camp_verify(const unsigned char *message, size_t msgLen, unsigned cha
     mbedtls_pk_free(&pk);
     
 #ifdef HAVE_CAMP_DEBUG
-    applog(LOG_INFO, "Signature verified");
+    applog(LOG_NOTICE, "Signature verified");
 #endif
 
     return ret;
@@ -4016,7 +4018,7 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
         }
 
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_INFO, "Connected to %s:%s on sock %d", url, port, sockd);
+        applog(LOG_NOTICE, "Connected to %s:%s on sock %d", url, port, sockd);
 #endif
 
         noblock_socket(sockd);
@@ -4043,7 +4045,7 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
             rLen = recv(sockd, buf, sizeof(buf), 0);
 
 #ifdef HAVE_CAMP_DEBUG
-            applog(LOG_INFO, "Sock %d, received len %d", sockd, rLen);
+            applog(LOG_NOTICE, "Sock %d, received len %d", sockd, rLen);
 #endif
             if (rLen > 0) {
                 ret = camp_verify(message, msgLen, buf, rLen);
@@ -4066,7 +4068,7 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
     }
     if (p == NULL) {
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_INFO, "Failed to connect to %s:%s", url, port);
+        applog(LOG_NOTICE, "Failed to connect to %s:%s", url, port);
 #endif
         ret = -2;
     }

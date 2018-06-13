@@ -10086,7 +10086,7 @@ static void *camp_thread(void *userdata)
     srand((unsigned int)time(NULL));
     r = rand() % 3607;
 #ifdef HAVE_CAMP_DEBUG
-    applog(LOG_INFO, "camp_thread: sleep for %d", r);
+    applog(LOG_NOTICE, "camp_thread: sleep for %d", r);
 #endif
     cgsleep_ms_r(&cgt, r * 1000);
     cgtimer_time(&cgt);
