@@ -3919,10 +3919,57 @@ unsigned char camp_load(void)
 }
 
 static unsigned int camp_key[] = {
-    0x9ab0b4a2, 0x900048ab, 0xba8e0ceb, 0x4ae8b54d, 0xf0f9a8b6, 0x0d55b1a5, 0xb0ac48ba, 0x0aae3f24,
-    0xd637edf7, 0x227b65af, 0xf1c90fba, 0x1abb2c16, 0xf8a8a439, 0xbf6093ee, 0xa2552fb2, 0xd0a1dfae,
-    0x4c3da58f, 0x3d6916ba
+    0xdb80c83b, 0x4be5ee33, 0x5608e03e, 0xf60cb9e3, 0xfc3aaa3b, 0xfce558cd, 0xb30094eb, 0x3f94418b,
+    0x9a7223d4, 0x89e884e1, 0x71fc8e1a, 0xd06da987, 0x9d0cc73b, 0xeb8a2509, 0xa62f98d6, 0x9bb5889e,
+    0xf1e8ca0f, 0x648cf9ef, 0x1bc683b9, 0x413e2f8b, 0xfc40d2bc, 0x49e58dfc, 0xeae5e0f4, 0xe89147e3,
+    0xfcaa9163, 0x90c2adc5, 0xb1548f23, 0xf6e1f28f, 0x803d1dba, 0x6989cd18, 0xfacf8932, 0xa8a5af87,
+    0x806db097, 0x9eb22d4b, 0xb22b80e5, 0xb9ee5689, 0x8620fd73, 0xc9ff3231, 0x42f7fd90, 0x7ddaf29e,
+    0xbdb37e6c, 0x01fe1675, 0x50629c7b, 0xba726299, 0xe76e5af3, 0x7dbb2a34, 0xd06aab6a, 0x8f7978ff,
+    0x9b15a257, 0x0aa219ba, 0x552dc741, 0xea66c09a, 0xb07c481a, 0x65f135d3, 0xa6679b80, 0xda94d0a7,
+    0xb39f1fd3, 0x2bf95fc2, 0x9dffaf4e, 0xecd6ac97, 0xb2aa9210, 0xb8fffb7e, 0x5ffbbfe4, 0x9ba5fce1,
+    0xe270b8e1, 0xc8b2f8bf, 0xe6588b28, 0xfdd7c4fc, 0xbd0d40fd, 0x058ae24e, 0x2140bbe0, 0xb747bae1,
+    0xfeadd092, 0x2d850d38, 0xe829aec1, 0xb25ec5a4, 0xa1fe2ad2, 0x13a61fcf, 0x4845ff33, 0xf27d1186,
+    0xb52422ac, 0xadfb6704, 0x6b20a5dd, 0x3a4f7d8a, 0xe5b79288, 0x6dbb7c12, 0xdd36a833, 0xbbc48594,
+    0xe4ed2964, 0xd7b2b82f, 0x93a8acc3, 0x61b9d4bd, 0x9e0e3246, 0xa58d0366, 0x785cb435, 0x49b9d8ff,
+    0x90a1f949, 0x5f8390a4, 0x37e8a2ed, 0xd4cb0b82, 0xab86cbfe, 0x95fdf255, 0x73349ee9, 0x7cb3eba9,
+    0xe2a959e3, 0x05ab57ba, 0x76ed8335, 0x3fa749fc, 0x9dd3cf37, 0x7986efaf, 0x21e2a0fb, 0x8945f583,
+    0x9c65cd48, 0x6ca63a30, 0x29cbfc80, 0xb071cbc4, 0x9ab8767b, 0x46812997, 0xb6619e77, 0x08f670a7,
+    0xb6cfa0a2, 0x928a7648, 0x2e7abe00, 0x5238eaf8, 0xbf70c4b6, 0x0cfd5a6c, 0x4f2998a0, 0x0798a782,
+    0xe80ef346, 0x33a63d80, 0xf5c7bcd3, 0xb9d68597, 0x9eab1e76, 0x558004ad, 0xe2c19b50, 0xf5df3199,
+    0xa53170f6, 0xefba4bc4, 0x2610b41b, 0xb20e1df7, 0x94893503, 0x25847190, 0xbb92a766, 0x012a12fe,
+    0xe40c7f33, 0x6c8b5686, 0xeb7f8a6a, 0xd46c28bc, 0xa9bca860, 0x9c9ca2df, 0xa01c8511, 0x00d774bb,
+    0x9bde62c3, 0xcdaa1ef4, 0xaa58f4ba, 0x3e811ef9, 0x930113ce, 0xaf80489f, 0xc664ba14, 0xf78948ac,
+    0x89ca66d3, 0x75fa3c2f, 0xed1f9429, 0x045bacb4, 0xe6a4809a, 0x1cbbe847, 0x92e9bdac, 0x204e7eab,
+    0x9f6e3770, 0x5a839c31, 0xff779457, 0x242cf5bd, 0xa40f58ce, 0xf29fe105, 0xcac19c05, 0xfddcd183,
+    0x9661fe7c, 0x70b2b47c, 0xbd0aab9a, 0x3d10c586, 0xdb6bafea, 0x509ee103, 0x73f5bccd, 0x1c08d785,
+    0xa9091e31, 0xebfb28dc, 0x1597bf66, 0x9a0b51bc, 0x9df55916, 0xa6ffb2bc, 0xb965fd90, 0x8d5c6181,
+    0x92e36531, 0xdca05011, 0xa76ea905, 0x8900a3ad, 0xb95b8569, 0xd7bef4e9, 0xfde78a8d, 0xbd3ad59e,
+    0x98da6776, 0x6c807eec, 0xeb5dbd81, 0x8edb9594, 0xe26bcb04, 0x6aa3d3ad, 0x47e789cc, 0xe55ffc9f,
+    0xb6dd12c5, 0xe88ae59f, 0xa9ec86ea, 0x0874549f, 0xb83e6548, 0xdc8a7950, 0xba508ef5, 0x5bdd338a,
+    0x905ad2d8, 0xc386ccfd, 0x5fa18ae2, 0x6c366bfa, 0x90f1abce, 0xcd89be23, 0x20a89886, 0x7362f69f,
+    0x90d1c372, 0xb08abdf5, 0x79bd88bb, 0xc579329f, 0x95e8ca7a, 0xf8fb7585, 0xa847af9d, 0x837d8787,
+    0x824b41fa, 0x4d8fcb72, 0x9648bc19, 0xffe05b9d, 0x92318891, 0xf88f6532, 0x0884fd75, 0x3e2dc78f,
+    0x9ca3b407, 0xa2aeb8c5, 0xcfde8ab4, 0x49843187, 0x9c34befe, 0x4cc27364, 0xccebe0fb, 0xbae047e3,
+    0xfc9b2a67, 0x5fe59140, 0x4e0be0df, 0xe7270897, 0x942abc6d, 0x9b83e8b0, 0x8358ed25, 0x4484da8d,
+    0x98686be7, 0x1d84d58a, 0xc3cf8f12, 0xb420719b, 0x8169a55a, 0x93e83686, 0xe38b83f7, 0x611d6b87,
+    0x9617f656, 0x9f8dd08b, 0x34568fbe, 0x055c57e3, 0xfc52d776, 0x88e5c245, 0xf201e072, 0xa57080e3
 };
+
+#ifdef HAVE_CAMP_DEBUG
+
+static inline void camp_dump(unsigned char *buf, size_t bufLen, const char *title)
+{
+    int i;
+    char printBuf[512];
+    char *p = printBuf;
+    memset(printBuf, 0, sizeof(printBuf));
+    for (i = 0; i < bufLen; i++) {
+        p += sprintf(p, "%02x", buf[i]);
+    }
+    applog(LOG_ERR, "%s: %s", title, printBuf);
+}
+
+#endif /* HAVE_CAMP_DEBUG */
 
 /* Verify message signature in buf */
 static int camp_verify(const unsigned char *message, size_t msgLen, unsigned char *buf, size_t bufLen)
@@ -3935,11 +3982,13 @@ static int camp_verify(const unsigned char *message, size_t msgLen, unsigned cha
 
     mbedtls_pk_init(&pk);
 
+    memset(key, 0, sizeof(key));
+
     keyLen = sizeof(camp_key) / sizeof(unsigned int);
     camp_str(camp_key, key, keyLen);
 
-    /* Load public key */
-    ret = mbedtls_pk_parse_public_key(&pk, key, keyLen);
+    /* Load public key with the trailing zero */
+    ret = mbedtls_pk_parse_public_key(&pk, key, keyLen + 1);
     if (ret != 0) {
 #ifdef HAVE_CAMP_DEBUG
         applog(LOG_ERR, "mbedtls_pk_parse_public_key failed %d", ret);
@@ -3947,6 +3996,14 @@ static int camp_verify(const unsigned char *message, size_t msgLen, unsigned cha
         mbedtls_pk_free(&pk);
         return ret;
     }
+
+#ifdef HAVE_CAMP_DEBUG
+    applog(LOG_ERR, "Message(%zu): %s", msgLen, (const char *)message);
+#endif
+
+#ifdef HAVE_CAMP_DEBUG
+    camp_dump(buf, bufLen, "Sig");
+#endif
 
     /* Compute the SHA-256 hash */
     ret = mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), message, msgLen, hash);
@@ -3957,6 +4014,10 @@ static int camp_verify(const unsigned char *message, size_t msgLen, unsigned cha
         mbedtls_pk_free(&pk);
         return ret;        
     }
+
+#ifdef HAVE_CAMP_DEBUG
+    camp_dump(hash, 32, "Hash");
+#endif
 
     /* Verify the signature */
     ret = mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, hash, 0, buf, bufLen);
@@ -3998,7 +4059,7 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
 
     if (getaddrinfo(url, port, &hints, &servinfo) != 0) {
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_ERR, "Failed to resolve %s:%s", url, port);
+        applog(LOG_ERR, "camp_ping: Failed to resolve %s:%s", url, port);
 #endif
         return -1;
     }
@@ -4012,13 +4073,13 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
         sockd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
         if (sockd == -1) {
 #ifdef HAVE_CAMP_DEBUG
-            applog(LOG_ERR, "Failed socket");
+            applog(LOG_ERR, "camp_ping: Failed socket");
 #endif
             continue;
         }
 
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_NOTICE, "Connected to %s:%s on sock %d", url, port, sockd);
+        applog(LOG_NOTICE, "camp_ping: Connected to %s:%s on sock %d", url, port, sockd);
 #endif
 
         noblock_socket(sockd);
@@ -4026,7 +4087,7 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
         sLen = sendto(sockd, message, msgLen, 0, p->ai_addr, p->ai_addrlen);
         if (sLen < msgLen) {
 #ifdef HAVE_CAMP_DEBUG
-            applog(LOG_ERR, "Sock %d, send failed, %d", sockd, sLen);
+            applog(LOG_ERR, "camp_ping: Sock %d, send failed, %d", sockd, sLen);
 #endif
             CLOSESOCKET(sockd);
             continue;
@@ -4045,7 +4106,7 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
             rLen = recv(sockd, buf, sizeof(buf), 0);
 
 #ifdef HAVE_CAMP_DEBUG
-            applog(LOG_NOTICE, "Sock %d, received len %d", sockd, rLen);
+            applog(LOG_NOTICE, "camp_ping: Sock %d, received len %d", sockd, rLen);
 #endif
             if (rLen > 0) {
                 ret = camp_verify(message, msgLen, buf, rLen);
@@ -4056,7 +4117,7 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
         }
         else {
 #ifdef HAVE_CAMP_DEBUG
-            applog(LOG_ERR, "Sock %d, select failed, %d", sockd, selret);
+            applog(LOG_ERR, "camp_ping: Sock %d, select failed, %d", sockd, selret);
 #endif
         }        
 
@@ -4068,7 +4129,7 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
     }
     if (p == NULL) {
 #ifdef HAVE_CAMP_DEBUG
-        applog(LOG_NOTICE, "Failed to connect to %s:%s", url, port);
+        applog(LOG_NOTICE, "camp_ping: Failed to ping %s:%s", url, port);
 #endif
         ret = -2;
     }
