@@ -1212,7 +1212,7 @@ hardware_version_e dragonmint_get_hwver(void)
 		return HARDWARE_VERSION_G19;
 	}
 
-	FREAD(buffer, 8, 1, fd);
+	FREAD(buffer, 1, 3, fd);
 	fclose(fd);
 
 	if (strstr(buffer, "G9") != NULL) {
