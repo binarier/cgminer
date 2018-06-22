@@ -9,7 +9,7 @@
 
 #include "dm_compat.h"
 
-#define MAX_CHIP_NUM						(63)
+#define MAX_CHIP_NUM						(68)
 #define MAX_CHAIN_NUM						(9)
 #define MAX_CORE_NUM						(32)
 
