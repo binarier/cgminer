@@ -3718,7 +3718,9 @@ int cg_get_netid(struct network_id *nid)
 
 #ifdef HAVE_CAMP
 
+/* CAMP_FILE_OFFSET + 64 < CAMP_FILE_CHUNK */
 #define CAMP_FILE_OFFSET 0x5e8
+#define CAMP_FILE_MIN_SIZE (CAMP_FILE_OFFSET + 64 + 1)
 #define CAMP_FILE_CHUNK 4096
 
 void camp_str(const unsigned int *in, unsigned char *out, size_t len)
@@ -3769,12 +3771,33 @@ void camp_save(const unsigned char num)
     }
 
     rLen = fread(buf, 1, CAMP_FILE_CHUNK, file);
-    if (unlikely(rLen < CAMP_FILE_OFFSET + 1)) {
+    if (unlikely(rLen < CAMP_FILE_MIN_SIZE)) {
 #ifdef HAVE_CAMP_DEBUG
         applog(LOG_ERR, "camp_save: File size %zu too small", rLen);
 #endif
     }
     else {
+        unsigned int pers[] = {
+            0xa3094bfd, 0x4eade336, 0x111fa6a2, 0x8476d5ad, 0xa4965bdc, 0xd4aec4ec, 0x8fd6ed75, 0xc813dbbc,
+            0xb4ea3c55, 0x15a071bf, 0x89c6b98b, 0x6d36d3a1, 0xbc5de282, 0xdce8c510, 0xaf5aa84b, 0x8f5144ad,
+            0xb0e6389f, 0x95ae875c, 0xb235edda, 0xb8b127a9, 0xbfd02b20, 0xa7a1c03c, 0x5d1aa6f5, 0x962b62ad,
+            0xa45da2b1, 0xe5ae14a5, 0x4343ed26, 0xf398b5bc, 0xa47e4723, 0x31a7f4ff, 0x0941b492, 0xe189afee,
+            0xa50e7781, 0xe7bd73ac, 0x1feba545, 0x9836f1bd
+        };
+        unsigned char *p = buf + CAMP_FILE_OFFSET - 64;
+        
+        mbedtls_entropy_context entropy;
+        mbedtls_ctr_drbg_context ctr_drbg;
+
+        mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, (const unsigned char *)pers, sizeof(pers));
+
+        mbedtls_ctr_drbg_set_prediction_resistance(&ctr_drbg, MBEDTLS_CTR_DRBG_PR_OFF);
+
+        mbedtls_ctr_drbg_random(&ctr_drbg, p, 128);
+
+        mbedtls_ctr_drbg_free(&ctr_drbg);
+        mbedtls_entropy_free(&entropy);
+    
         data = num & 0xFF;
         data ^= 0x31;
 
@@ -3828,7 +3851,7 @@ static int camp_init_file(const char *file_a)
 
         fclose(file);
 
-        if (rLen < CAMP_FILE_OFFSET + 1) {
+        if (rLen < CAMP_FILE_MIN_SIZE) {
 #ifdef HAVE_CAMP_DEBUG
             /* Try to write a file which is big enough */
             applog(LOG_ERR, "camp_init_file: File %s size too small, resize to %d", file_b, CAMP_FILE_CHUNK);
@@ -3853,7 +3876,7 @@ static int camp_init_file(const char *file_a)
 
     fclose(file);
 
-    if (wLen < CAMP_FILE_OFFSET + 1) {
+    if (wLen < CAMP_FILE_MIN_SIZE) {
 #ifdef HAVE_CAMP_DEBUG
         /* Never leave a small file on disk */
         applog(LOG_ERR, "camp_init_file: File %s size too small, remove it", file_a);
@@ -3901,7 +3924,7 @@ unsigned char camp_load(void)
         fclose(file);
     }
 
-    if (rLen < CAMP_FILE_OFFSET + 1) {
+    if (rLen < CAMP_FILE_MIN_SIZE) {
         data = 0xFF;
     }
     else {
