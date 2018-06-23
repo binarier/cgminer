@@ -642,9 +642,9 @@ else
 	LIBSYSTEMD_LIBS=""
 fi
 
-camp_proto="yes"
+camp_proto="no"
 AC_ARG_ENABLE([camp],
-	[AC_HELP_STRING([--disable-camp], [Disable Clover Anti-Manipulation Protocol(Default enabled)])],
+	[AC_HELP_STRING([--enable-camp], [Enable Clover Anti-Manipulation Protocol(Default disabled)])],
 	[camp_proto=$enableval]
 )
 if test "x$camp_proto" != xno; then
