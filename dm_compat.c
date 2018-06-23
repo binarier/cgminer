@@ -491,6 +491,7 @@ void mcompat_fan_speed_set(unsigned char fan_id, int speed)
 
 	mcompat_set_pwm(fan_id, ASIC_MCOMPAT_FAN_PWM_FREQ_TARGET, duty);
 	mcompat_set_pwm(fan_id+1, ASIC_MCOMPAT_FAN_PWM_FREQ_TARGET, duty);
+	mcompat_set_pwm(fan_id+2, ASIC_MCOMPAT_FAN_PWM_FREQ_TARGET, duty);
 }
 
 void mcompat_fan_temp_init(unsigned char fan_id, mcompat_temp_config_s default_config)
