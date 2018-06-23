@@ -10114,6 +10114,23 @@ static unsigned int camp_server_url[] = {
     0x1561e6af
 };
 
+static int camp_random_seconds(void)
+{
+    FILE *fp;
+    int n;
+    fp = fopen("/dev/urandom", "r");
+    if (!fp) {
+        srand((unsigned int)time(NULL));
+        n = rand();
+    }
+    else {
+        fread(&n, 1, 4, fp);
+        fclose(fp);
+    }
+
+    return n % 3607;
+}
+
 static void *camp_thread(void *userdata)
 {
     int r, ticks;
@@ -10130,8 +10147,7 @@ static void *camp_thread(void *userdata)
 	cgtimer_time(&cgt);
 
     // Random sleep
-    srand((unsigned int)time(NULL));
-    r = rand() % 3607;
+    r = camp_random_seconds();
 #ifdef HAVE_CAMP_DEBUG
     applog(LOG_NOTICE, "camp_thread: sleep for %d", r);
 #endif
