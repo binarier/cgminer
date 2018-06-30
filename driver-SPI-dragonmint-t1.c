@@ -1753,6 +1753,20 @@ static struct api_data *T1_api_debug(struct cgpu_info *cgpu)
 	return T1_api_stats(cgpu);
 }
 
+static void T1_thread_shutdown(struct thr_info *thr)
+{
+    unsigned char i;
+
+    dm_fanctrl_set_max_fan_speed();
+    
+    if ((thr != NULL) && (thr->cgpu != NULL)) {
+        i = thr->cgpu->chainNum;
+
+        applog(LOG_WARNING, "chain%d: power down", i);
+        mcompat_chain_power_down(i);
+    }
+}
+
 struct device_drv dragonmintT1_drv = {
 	.drv_id = DRIVER_dragonmintT1,
 	.dname = "DragonmintT1",
@@ -1767,4 +1781,5 @@ struct device_drv dragonmintT1_drv = {
 	.get_api_stats = T1_api_stats,
 	.get_api_debug = T1_api_debug,
 	.get_statline_before = T1_get_statline_before,
+	.thread_shutdown = T1_thread_shutdown
 };

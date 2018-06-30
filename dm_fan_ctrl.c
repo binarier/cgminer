@@ -104,19 +104,22 @@ void *dm_fanctrl_thread(void __maybe_unused *argv)
 //	dm_fanctrl_set_fan_speed(g_fan_cfg.fan_speed);
 
 	while(true) {
-		if (dm_fanctrl_get_tmp()) {
-			dm_fanctrl_update_fan_speed();
-			timeout_get_tmp = 0;
-		} else
-			timeout_get_tmp++;
+        if (g_fan_cfg.fan_mode == FAN_MODE_AUTO) {
+            
+            if (dm_fanctrl_get_tmp()) {
+    			dm_fanctrl_update_fan_speed();
+    			timeout_get_tmp = 0;
+    		} else
+    			timeout_get_tmp++;
 
-		// force fan speed to 100% when failed to get temperature
-		if (timeout_get_tmp >= TIMEOUT_GET_TMP && g_fan_cfg.fan_speed < FAN_SPEED_MAX) {
-			applog(LOG_WARNING,
-				"WARNING: unable to read temperature, force fan speed to %d", FAN_SPEED_MAX);
-			dm_fanctrl_set_fan_speed(FAN_SPEED_MAX);
-			timeout_get_tmp = 0;
-		}
+    		// force fan speed to 100% when failed to get temperature
+    		if (timeout_get_tmp >= TIMEOUT_GET_TMP && g_fan_cfg.fan_speed < FAN_SPEED_MAX) {
+    			applog(LOG_WARNING,
+    				"WARNING: unable to read temperature, force fan speed to %d", FAN_SPEED_MAX);
+    			dm_fanctrl_set_fan_speed(FAN_SPEED_MAX);
+    			timeout_get_tmp = 0;
+    		}
+        }
 
 		sleep(g_fan_cfg.fan_ctrl_cycle);
 	}
@@ -325,5 +328,17 @@ static void dm_fanctrl_update_fan_speed(void)
 
 	// set fan speed
 	dm_fanctrl_set_fan_speed(fan_speed);
+}
+
+void dm_fanctrl_set_max_fan_speed(void)
+{
+    if (g_fan_cfg.fan_mode != FAN_MODE_MANUAL) {
+
+        g_fan_cfg.fan_mode = FAN_MODE_MANUAL;
+
+        dm_fanctrl_set_fan_speed(100);
+
+        applog(LOG_WARNING, "Max fan speed");
+    }
 }
 

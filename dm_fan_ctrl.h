@@ -42,6 +42,7 @@ void dm_fanctrl_get_defcfg(c_fan_cfg *p_cfg);
 void dm_fanctrl_init(c_fan_cfg *p_cfg);
 void dm_fanctrl_set_fan_speed(char speed);
 void *dm_fanctrl_thread(void *argv);
+void dm_fanctrl_set_max_fan_speed(void);
 
 #endif // _DM_FAN_CTRL_H_
 
