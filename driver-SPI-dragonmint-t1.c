@@ -1711,6 +1711,8 @@ static struct api_data *T1_api_stats(struct cgpu_info *cgpu)
 	sprintf(s, "%Lx", chipmap);
 	ROOT_ADD_API(string, "Enabled chips", s[0], true);
 	ROOT_ADD_API(double, "Temp", cgpu->temp, false);
+    ROOT_ADD_API(int, "Cmd fails", g_cmd_fails[t1->chain_id], false);
+    ROOT_ADD_API(int, "Cmd resets", g_cmd_resets[t1->chain_id], false);
 
 	for (i = 0; i < t1->num_chips; i++) {
 		sprintf(s, "%02d HW errors", i);
