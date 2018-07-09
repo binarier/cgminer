@@ -4163,3 +4163,57 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
 
 #endif /* HAVE_CAMP */
 
+#define DEV_FAILURE_REC_FILE "/usr/var/.chain_fails"
+#define DEV_FAILURE_MAX_REASON_LEN 32
+#define DEV_FAILURE_MAX_NUM 64
+
+struct dev_failure_entry {
+    struct dev_failure_entry *next;
+    int dev_id;
+    time_t time;
+    int elapsed;
+    char reason[DEV_FAILURE_MAX_REASON_LEN + 1];
+};
+
+struct dev_failure_recs {
+    pthread_mutex_t lock;
+    size_t count;
+    struct dev_failure_entry *next;
+}
+
+struct dev_failure_recs *g_dev_frecs;
+
+static void save_dev_failure_recs(void)
+{
+}
+
+void init_dev_failure_rec(void)
+{
+    FILE *fp;
+    int recs = 0, ret;
+    
+    g_dev_frecs = cgmalloc(sizeof(struct dev_failure_recs));
+    if (!g_dev_frecs) {
+        return;
+    }
+
+    g_dev_frecs->next = NULL;
+    g_dev_frecs->count = 0;
+    mutex_init(&g_dev_frecs->lock);
+
+    fp = fopen(DEV_FAILURE_REC_FILE, "r");
+    if (fp == NULL) {
+        applog(LOG_NOTICE, "Chain stats file does not exist");
+        return;
+    }
+
+    ret = fscanf()
+
+    fclose(fp);
+}
+
+void add_dev_failure_rec(int dev_id, const char *reason)
+{
+    
+}
+
