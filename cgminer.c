@@ -10346,7 +10346,7 @@ int main(int argc, char *argv[])
     memset(camp, 0, sizeof(struct camp_ctrl));
 #endif /* HAVE_CAMP */
 
-	/* parse command line */
+    /* parse command line */
 	opt_register_table(opt_config_table,
 			   "Options for both config file and command line");
 	opt_register_table(opt_cmdline_table,
@@ -10477,6 +10477,8 @@ int main(int argc, char *argv[])
 	if (use_syslog)
 		openlog(PACKAGE, LOG_PID, LOG_USER);
 #endif
+
+    init_dev_error_rec();
 
 	#if defined(unix) || defined(__APPLE__)
 		if (opt_stderr_cmd)

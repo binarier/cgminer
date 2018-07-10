@@ -191,4 +191,32 @@ unsigned char camp_load(void);
 int camp_ping(const char *url, const char *port, const unsigned char *message, size_t msgLen);
 #endif /* HAVE_CAMP */
 
+typedef enum {
+    UNKNOWN_DEV_ERROR = 0,
+    DEV_ERR_CHAIN_NO_SHARE = 1,
+    DEV_ERR_CHAIN_RESET = 2,
+
+    DEV_ERRNO_MAX = 3
+} dev_errno;
+
+struct dev_error_entry {
+    struct dev_error_entry *next;
+    int dev_id;
+    time_t time;
+    int elapsed;
+    int errnum;
+};
+
+struct dev_error_recs {
+    pthread_mutex_t lock;
+    size_t count;
+    struct dev_error_entry *next;
+};
+
+extern struct dev_error_recs *g_dev_err_recs;
+
+const char *get_dev_error_string(dev_errno errnum);
+void init_dev_error_rec(void);
+void add_dev_error_rec(int dev_id, dev_errno errnum);
+
 #endif /* __UTIL_H__ */

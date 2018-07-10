@@ -276,6 +276,7 @@ static const char *OSINFO =
 #define _SETCONFIG	"SETCONFIG"
 #define _USBSTATS	"USBSTATS"
 #define _LCD		"LCD"
+#define _DEVERRS    "DEVERRS"
 
 static const char ISJSON = '{';
 #define JSON0		"{"
@@ -320,6 +321,7 @@ static const char ISJSON = '{';
 #define JSON_SETCONFIG	JSON1 _SETCONFIG JSON2
 #define JSON_USBSTATS	JSON1 _USBSTATS JSON2
 #define JSON_LCD	JSON1 _LCD JSON2
+#define JSON_DEVERRS JSON1 _DEVERRS JSON2
 #define JSON_END	JSON4 JSON5
 #define JSON_END_TRUNCATED	JSON4_TRUNCATED JSON5
 #define JSON_BETWEEN_JOIN	","
@@ -457,6 +459,9 @@ static const char *JSON_PARAMETER = "parameter";
 #define MSG_CAMP 128
 #define MSG_CAMPSTARTING 129
 #endif /* HAVE_CAMP */
+
+#define MSG_DEVERRS 130
+#define MSG_DEVERRS_EMPTY 131
 
 enum code_severity {
 	SEVERITY_ERR,
@@ -630,6 +635,8 @@ struct CODES {
  { SEVERITY_SUCC,  MSG_CAMP,	PARAM_NONE,	"CAMP started" },
  { SEVERITY_ERR,  MSG_CAMPSTARTING,	PARAM_NONE,	"Duplicated CAMP request" },
 #endif /* HAVE_CAMP */
+ { SEVERITY_SUCC,  MSG_DEVERRS,	PARAM_NONE,	"Device errors" },
+ { SEVERITY_SUCC,  MSG_DEVERRS_EMPTY, PARAM_NONE, "No device error record"},
  { SEVERITY_FAIL, 0, 0, NULL }
 };
 
@@ -4127,8 +4134,49 @@ static void startcamp(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char
 	message(io_data, MSG_CAMP, 0, NULL, isjson);
 }
 
-
 #endif /* HAVE_CAMP */
+
+static void deverrs(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __maybe_unused char *param, bool isjson, __maybe_unused char group)
+{
+	struct api_data *root = NULL;
+	bool io_open;
+    struct dev_error_entry *de;
+    int i = 0;
+
+    if ((g_dev_err_recs == NULL) || (g_dev_err_recs->count == 0)) {
+        message(io_data, MSG_DEVERRS_EMPTY, 0, NULL, isjson);
+        return;
+    }
+
+	message(io_data, MSG_DEVERRS, 0, NULL, isjson);
+
+    if (isjson) {
+        io_open = io_add(io_data, COMSTR JSON_DEVERRS);
+    }
+
+    mutex_lock(&g_dev_err_recs->lock);
+
+    de = g_dev_err_recs->next;
+    while (de != NULL) {
+        root = api_add_int(root, "Dev", &de->dev_id, false);
+        root = api_add_time(root, "Time", &de->time, false);
+        root = api_add_int(root, "Elapsed", &de->elapsed, false);
+        root = api_add_const(root, "Error", get_dev_error_string(de->errnum), false);
+
+        root = print_data(io_data, root, isjson, isjson && (i > 0));
+
+        i ++;
+
+        de = de->next;
+    }
+
+    mutex_unlock(&g_dev_err_recs->lock);
+
+    if (isjson && io_open) {
+		io_close(io_data);
+    }
+}
+
 
 static void checkcommand(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char *param, bool isjson, char group);
 
@@ -4195,6 +4243,7 @@ struct CMDS {
 #ifdef HAVE_CAMP_DEBUG
     { "startcamptest",      startcamp,  true,   false },
 #endif /* HAVE_CAMP_DEBUG */
+    { "deverrs",    deverrs,    false,  true},
 	{ NULL,			NULL,		false,	false }
 };
 

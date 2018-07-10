@@ -4163,57 +4163,148 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
 
 #endif /* HAVE_CAMP */
 
-#define DEV_FAILURE_REC_FILE "/usr/var/.chain_fails"
-#define DEV_FAILURE_MAX_REASON_LEN 32
-#define DEV_FAILURE_MAX_NUM 64
+#define DEV_ERROR_REC_FILE "/usr/var/.deverrs"
+#define DEV_ERROR_MAX_NUM 64
 
-struct dev_failure_entry {
-    struct dev_failure_entry *next;
-    int dev_id;
-    time_t time;
-    int elapsed;
-    char reason[DEV_FAILURE_MAX_REASON_LEN + 1];
+struct dev_error_recs *g_dev_err_recs;
+
+static const char *dev_errors[] = {
+    "Unknown",
+    "NoShare",
+    "Reset"
 };
 
-struct dev_failure_recs {
-    pthread_mutex_t lock;
-    size_t count;
-    struct dev_failure_entry *next;
-}
-
-struct dev_failure_recs *g_dev_frecs;
-
-static void save_dev_failure_recs(void)
+const char *get_dev_error_string(dev_errno errnum)
 {
+    if (errnum < DEV_ERRNO_MAX) {
+        return dev_errors[errnum];
+    }
+    return dev_errors[UNKNOWN_DEV_ERROR];
 }
 
-void init_dev_failure_rec(void)
+static void save_dev_error_recs(void)
+{
+    FILE *fp;
+    struct dev_error_entry *de;
+    int recs = 0;
+    
+    if (g_dev_err_recs->count == 0) {
+        return;
+    }
+
+    fp = fopen(DEV_ERROR_REC_FILE, "w+");
+    if (fp == NULL) {
+        applog(LOG_ERR, "Cannot open dev error file for writing");
+        return;
+    }
+
+    mutex_lock(&g_dev_err_recs->lock);
+
+    de = g_dev_err_recs->next;
+    while ((de != NULL) && (recs <= DEV_ERROR_MAX_NUM)) {
+        fprintf(fp, "%d,%d,%d,%d\n", de->dev_id, (int)de->time, de->elapsed, de->errnum);
+
+        de = de->next;
+
+        recs ++;
+    }
+
+    mutex_unlock(&g_dev_err_recs->lock);
+
+    fclose(fp);
+
+    applog(LOG_NOTICE, "Saved %d(out of %d) dev errors", recs, g_dev_err_recs->count);
+}
+
+void init_dev_error_rec(void)
 {
     FILE *fp;
     int recs = 0, ret;
+    int dev_id, time, elapsed, errnum;
+    struct dev_error_entry *de = NULL;
     
-    g_dev_frecs = cgmalloc(sizeof(struct dev_failure_recs));
-    if (!g_dev_frecs) {
+    g_dev_err_recs = cgmalloc(sizeof(struct dev_error_recs));
+    if (!g_dev_err_recs) {
         return;
     }
 
-    g_dev_frecs->next = NULL;
-    g_dev_frecs->count = 0;
-    mutex_init(&g_dev_frecs->lock);
+    g_dev_err_recs->next = NULL;
+    g_dev_err_recs->count = 0;
+    mutex_init(&g_dev_err_recs->lock);
 
-    fp = fopen(DEV_FAILURE_REC_FILE, "r");
+    fp = fopen(DEV_ERROR_REC_FILE, "r");
     if (fp == NULL) {
-        applog(LOG_NOTICE, "Chain stats file does not exist");
+        applog(LOG_NOTICE, "Dev record file does not exist");
         return;
     }
 
-    ret = fscanf()
+    mutex_lock(&g_dev_err_recs->lock);
 
+    errnum = -1;
+    ret = fscanf(fp, "%d,%d,%d,%d", &dev_id, &time, &elapsed, &errnum);
+    while ((ret != EOF) && (recs <= DEV_ERROR_MAX_NUM)) {
+        if (errnum > 0) {
+            de = cgmalloc((sizeof(struct dev_error_entry)));
+            if (de == NULL) {
+                break;
+            }
+
+            de->dev_id = dev_id;
+            de->time = (time_t)time;
+            de->elapsed = elapsed;
+            de->errnum = errnum;
+
+            de->next = g_dev_err_recs->next;
+            g_dev_err_recs->next = de;
+
+            recs ++;
+
+            errnum = -1;
+            ret = fscanf(fp, "%d,%d,%d,%d", &dev_id, &time, &elapsed, &errnum);
+        }
+        else {
+            break;
+        }
+    }
+
+    g_dev_err_recs->count = recs;
+
+    mutex_unlock(&g_dev_err_recs->lock);
+ 
     fclose(fp);
+
+    applog(LOG_NOTICE, "Loaded %d dev errors", g_dev_err_recs->count);
 }
 
-void add_dev_failure_rec(int dev_id, const char *reason)
+void add_dev_error_rec(int dev_id, dev_errno errnum)
 {
+    struct dev_error_entry *de;
+    struct timeval tv = {0, 0};
     
+    if (g_dev_err_recs == NULL) {
+        return;
+    }
+
+    de = cgmalloc(sizeof(struct dev_error_entry));
+    if (de == NULL) {
+        applog(LOG_ERR, "Failed to add dev error record, dev %d, errnum %d", dev_id, errnum);
+        return;
+    }
+
+    cgtime(&tv);
+    de->dev_id = dev_id;
+    de->time = tv.tv_sec;
+    de->elapsed = (int)total_secs;
+    de->errnum = errnum;
+
+    mutex_lock(&g_dev_err_recs->lock);
+
+    de->next = g_dev_err_recs->next;
+    g_dev_err_recs->next = de;
+    g_dev_err_recs->count ++;
+
+    mutex_unlock(&g_dev_err_recs->lock);
+
+    save_dev_error_recs();
 }
 
