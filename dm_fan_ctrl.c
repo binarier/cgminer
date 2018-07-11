@@ -28,7 +28,7 @@
 #define FAN_SPEED_MAX			(100)				// max fan speed (%)
 #define FAN_SPEED_MIN			(0)					// min fan speed (%)
 #define FAN_SPEED_DEF			(80)				// default fan speed (%)
-#define FAN_SPEED_TARGET_DEF	(50)				// default target fan speed (%)
+#define FAN_SPEED_TARGET_DEF	(100)				// default target fan speed (%)
 #define FAN_SPEED_PREHEAT		(10)				// preheat fan speed
 
 #define DEV_TMP_CNT				(16)				// number of temperatures bufferrd
@@ -142,8 +142,8 @@ void dm_fanctrl_set_fan_speed(char speed)
 		// FIXME: add mutex here
 		g_fan_cfg.fan_speed = speed;
 		mcompat_fan_speed_set(0, g_fan_cfg.fan_speed);   // fan id is ignored
-		applog(LOG_ERR, "fan speed set to %d, TARGET is %d",
-			g_fan_cfg.fan_speed, g_fan_cfg.fan_speed_target);
+		applog(LOG_ERR, "fan speed set to %d, TARGET is %d, temp avg %d",
+			g_fan_cfg.fan_speed, g_fan_cfg.fan_speed_target, g_dev_tmp[g_dev_tmp_idx].tmp_avg);
 	}
 }
 
