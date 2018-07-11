@@ -4221,7 +4221,7 @@ void init_dev_error_rec(void)
     FILE *fp;
     int recs = 0, ret;
     int dev_id, time, elapsed, errnum;
-    struct dev_error_entry *de = NULL;
+    struct dev_error_entry *de = NULL, *tail = NULL;
     
     g_dev_err_recs = cgmalloc(sizeof(struct dev_error_recs));
     if (!g_dev_err_recs) {
@@ -4253,9 +4253,16 @@ void init_dev_error_rec(void)
             de->time = (time_t)time;
             de->elapsed = elapsed;
             de->errnum = errnum;
+            de->next = NULL;
 
-            de->next = g_dev_err_recs->next;
-            g_dev_err_recs->next = de;
+            if (g_dev_err_recs->next == NULL) {
+                g_dev_err_recs->next = de;
+            }
+
+            if (tail != NULL) {
+                tail->next = de;
+            }
+            tail = de;
 
             recs ++;
 
