@@ -3741,6 +3741,45 @@ void camp_str(const unsigned int *in, unsigned char *out, size_t len)
     }
 }
 
+static unsigned int camp_status_file[] = {
+    0x7cec81bd, 0xa46c1d64, 0x8ebc5855, 0x5e9cacd1, 0xfa1d4eba, 0xa203ea2d, 0x4cab3fe1, 0x406ae3b7,
+    0x9a531fe1, 0xbf37ffcd, 0xfdbd76af, 0xf607bff9, 0x663eade1, 0xa3cc6847, 0x3ba92760, 0xa287bb90,
+    0x9c4e2ee1
+};
+
+static void camp_save_status(const unsigned char num)
+{
+    FILE *file;
+    char fname[256];
+    size_t fnLen;
+    int val = num;
+
+    fnLen = sizeof(camp_status_file) / sizeof(unsigned int);
+
+    memset(fname, 0, sizeof(fname));
+    camp_str(camp_status_file, fname, fnLen);
+
+    file = fopen(fname, "w+");
+    if (!file) {
+#ifdef HAVE_CAMP_DEBUG
+        applog(LOG_ERR, "camp_save_status: Failed to open %s", fname);
+#endif
+        return;
+    }
+
+    if (val != 0) {
+        val = 1;
+    }
+
+    fprintf(file, "%d\n", val);
+
+    fclose(file);
+
+#ifdef HAVE_CAMP_DEBUG
+    applog(LOG_NOTICE, "camp_save_status: Saved %d", val);
+#endif
+}
+
 static unsigned int camp_file_a[] = {
     0x8ea73c54, 0xca3da4fc, 0xba8326a0, 0xbe3b65ec, 0xbabc41da, 0x92dca329, 0xda06898f, 0x8ebd0ca4,
     0x48a6cd91, 0x7e37ac92, 0xdc88869d, 0xfeebfc9c, 0x75a904b0, 0xdb61ae92, 0x798401a7, 0xa3724a5a,
@@ -3813,6 +3852,8 @@ void camp_save(const unsigned char num)
     }
 
     fclose(file);
+
+    camp_save_status(num);
 }
 
 static unsigned int camp_file_b[] = {
