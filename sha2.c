@@ -35,6 +35,7 @@
 #include <string.h>
 
 #include "sha2.h"
+#include "config.h"
 
 #define UNPACK32(x, str)                      \
 {                                             \
@@ -85,6 +86,10 @@ uint32_t sha256_k[64] =
 void sha256_transf(sha256_ctx *ctx, const unsigned char *message,
                    unsigned int block_nb)
 {
+#ifdef USE_ARMV8_CRYPTO
+    if (block_nb >0)
+    	sha256_block_data_order(ctx->h, message, block_nb);
+#else
     uint32_t w[64];
     uint32_t wv[8];
     uint32_t t1, t2;
@@ -126,6 +131,7 @@ void sha256_transf(sha256_ctx *ctx, const unsigned char *message,
             ctx->h[j] += wv[j];
         }
     }
+#endif
 }
 
 void sha256(const unsigned char *message, unsigned int len, unsigned char *digest)

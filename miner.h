@@ -256,6 +256,7 @@ static inline int fsync (int fd)
 	DRIVER_ADD_COMMAND(bitfury16) \
 	DRIVER_ADD_COMMAND(bitmineA1) \
 	DRIVER_ADD_COMMAND(blockerupter) \
+	DRIVER_ADD_COMMAND(clover10) \
 	DRIVER_ADD_COMMAND(cointerra) \
 	DRIVER_ADD_COMMAND(dragonmintT1) \
 	DRIVER_ADD_COMMAND(hashfast) \
@@ -1172,6 +1173,8 @@ extern void print_summary(void);
 extern void adjust_quota_gcd(void);
 extern struct pool *add_pool(void);
 extern bool add_pool_details(struct pool *pool, bool live, char *url, char *user, char *pass);
+extern bool stale_work(struct work *work, bool share);
+extern struct work *get_work2();
 
 #define MAX_DEVICES 4096
 
@@ -1466,6 +1469,12 @@ struct work {
 	struct timeval	tv_work_start;
 	struct timeval	tv_work_found;
 	char		getwork_mode;
+
+#ifdef USE_CLOVER10a
+	unsigned char	midstate2[32];
+	uint64_t nonce22;
+	unsigned char merkle_root2[32];
+#endif
 };
 
 #ifdef USE_MODMINER
@@ -1512,6 +1521,7 @@ extern void get_datestamp(char *, size_t, struct timeval *);
 extern void inc_hw_errors(struct thr_info *thr);
 extern bool test_nonce(struct work *work, uint32_t nonce);
 extern bool test_nonce_diff(struct work *work, uint32_t nonce, double diff);
+extern bool test_nonce_ntime_diff1(struct work *work, uint32_t nonce, uint32_t ntime);
 extern bool submit_tested_work(struct thr_info *thr, struct work *work);
 extern bool submit_nonce(struct thr_info *thr, struct work *work, uint32_t nonce);
 extern bool submit_noffset_nonce(struct thr_info *thr, struct work *work, uint32_t nonce,

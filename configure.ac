@@ -50,6 +50,7 @@ AC_PROG_CC
 gl_EARLY
 AC_PROG_GCC_TRADITIONAL
 AM_PROG_CC_C_O
+AM_PROG_AS
 
 # This breaks autoreconf so disable it
 # LT_INIT([disable-shared])
@@ -339,6 +340,18 @@ fi
 AM_CONDITIONAL([HAS_BLOCKERUPTER], [test x$blockerupter = xyes])
 
 
+clover10="no"
+
+AC_ARG_ENABLE([clover10],
+	[AC_HELP_STRING([--enable-clover10],[Compile support for Clover 10 (default disabled)])],
+	[clover10=$enableval]
+	)
+if test "x$clover10" = xyes; then
+	AC_DEFINE([USE_CLOVER10], [1], [Defined to 1 if Clover10 support is wanted])
+	drivercount=x$drivercount
+fi
+AM_CONDITIONAL([HAS_CLOVER10], [test x$clover10 = xyes])
+
 cointerra="no"
 
 AC_ARG_ENABLE([cointerra],
@@ -624,6 +637,18 @@ fi
 AC_SUBST(LIBCURL_LIBS)
 AM_CONDITIONAL([STATIC_CURL], [test x$static_curl = xyes])
 
+armv8_crypto="no"
+
+AC_ARG_ENABLE([armv8crypto],
+	[AC_HELP_STRING([--enable-armv8crypto],[Enable crypto extenstion of ARMv8 for sha256])],
+	[armv8_crypto=$enableval]
+)
+
+if test "x$armv8_crypto" != xno; then
+	AC_DEFINE([USE_ARMV8_CRYPTO], [1], [Defined to 1 if armv8 crypto extension support is wanted])
+fi
+AM_CONDITIONAL([HAVE_ARMV8_CRYPTO], [test x$armv8_crypto = xyes])
+
 libsystemd="no"
 
 AC_ARG_ENABLE([libsystemd],
@@ -851,6 +876,12 @@ else
 	echo "  BlockErupter.ASICs...: Disabled"
 fi
 
+if test "x$clover10" = xyes; then
+	echo "  Clover10.ASICs.......: Enabled"
+else
+	echo "  Clover10.ASICs.......: Disabled"
+fi
+
 if test "x$cointerra" = xyes; then
 	echo "  Cointerra.ASICs......: Enabled"
 else
@@ -925,7 +956,7 @@ else
 fi
 
 #Add any new device to this, along with a no on the end of the test
-if test "x$avalon$avalon2$avalon4$avalon7$avalon_miner$bab$bflsc$bitforce$bitfury$bitfury16$blockerupter$hashfast$hashratio$icarus$klondike$knc$modminer$drillbit$minion$cointerra$bitmine_A1$ants1$ants2$ants3$sp10$sp30$dragonmint_t1" = xnonononononononononononononononononononononononononono; then
+if test "x$avalon$avalon2$avalon4$avalon7$avalon_miner$bab$bflsc$bitforce$bitfury$bitfury16$blockerupter$clover10$hashfast$hashratio$icarus$klondike$knc$modminer$drillbit$minion$cointerra$bitmine_A1$ants1$ants2$ants3$sp10$sp30$dragonmint_t1" = xnononononononononononononononononononononononononononono; then
 	echo
 	AC_MSG_ERROR([No mining devices configured in])
 	echo

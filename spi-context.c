@@ -69,7 +69,7 @@ extern void spi_exit(struct spi_ctx *ctx)
 extern bool spi_transfer(struct spi_ctx *ctx, uint8_t *txbuf,
 			 uint8_t *rxbuf, int len)
 {
-	struct spi_ioc_transfer xfr;
+	struct spi_ioc_transfer xfr={0};
 	int ret;
 
 	if (rxbuf != NULL)

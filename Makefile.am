@@ -53,6 +53,7 @@ cgminer_SOURCES	+= klist.h klist.c
 
 cgminer_SOURCES	+= noncedup.c
 
+
 if NEED_FPGAUTILS
 cgminer_SOURCES += fpgautils.c fpgautils.h
 endif
@@ -67,6 +68,10 @@ endif
 
 if WANT_CRC16
 cgminer_SOURCES += crc16.c crc.h
+endif
+
+if HAVE_ARMV8_CRYPTO
+cgminer_SOURCES += sha256-armv8-aarch64.S
 endif
 
 # Device drivers
@@ -143,6 +148,24 @@ if HAS_KLONDIKE
 cgminer_SOURCES += driver-klondike.c
 endif
 
+if HAS_CLOVER10
+cgminer_SOURCES += driver-clover10.c driver-clover10.h
+cgminer_SOURCES += clover-crc.c clover-crc.h
+cgminer_SOURCES += libclover.c libclover.h
+cgminer_SOURCES += spi-context.c spi-context.h
+
+bin_PROGRAMS += benchmark
+benchmark_CPPFLAGS = $(JANSSON_CPPFLAGS)
+benchmark_SOURCES := benchmark.c 
+benchmark_SOURCES += sha2.c sha2.h 
+benchmark_SOURCES += libclover.c libclover.h
+
+if HAVE_ARMV8_CRYPTO
+benchmark_SOURCES += sha256-armv8-aarch64.S
+endif
+
+endif
+
 if HAS_COINTERRA
 cgminer_SOURCES += driver-cointerra.c driver-cointerra.h
 endif
@@ -207,3 +230,5 @@ endif
 if HAS_BLOCKERUPTER
 cgminer_SOURCES += driver-blockerupter.c driver-blockerupter.h
 endif
+
+
