@@ -151,18 +151,8 @@ endif
 if HAS_CLOVER10
 cgminer_SOURCES += driver-clover10.c driver-clover10.h
 cgminer_SOURCES += clover-crc.c clover-crc.h
-cgminer_SOURCES += libclover.c libclover.h
+#cgminer_SOURCES += libclover.c libclover.h
 cgminer_SOURCES += spi-context.c spi-context.h
-
-bin_PROGRAMS += benchmark
-benchmark_CPPFLAGS = $(JANSSON_CPPFLAGS)
-benchmark_SOURCES := benchmark.c 
-benchmark_SOURCES += sha2.c sha2.h 
-benchmark_SOURCES += libclover.c libclover.h
-
-if HAVE_ARMV8_CRYPTO
-benchmark_SOURCES += sha256-armv8-aarch64.S
-endif
 
 endif
 

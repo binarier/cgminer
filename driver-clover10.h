@@ -16,6 +16,7 @@
 #define CLOVER10_SPI_RETRY_COUNT 3
 #define CLOVER10_CORES_PER_CHIP 128
 #define CLOVER10_PENDING_WORKS 20
+#define CLOVER10_MAX_CHIPS 68
 
 #define CLOVER10_XTAL_FREQ 24000000
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
@@ -30,33 +31,24 @@ typedef struct
 	uint32_t ntime;
 } clover_result_t;
 
-typedef struct
-{
-	char *name;
-	struct spi_config spicfg;
-	int chips;
-	pthread_mutex_t *spimutex;
-	int reset_gpio;
+//typedef struct
+//{
+//	uint64_t nonce2a;
+//	uint8_t midstate_a[32];
+//	uint8_t merkle_root_a[32];
+//	uint64_t nonce2b;
+//	uint8_t midstate_b[32];
+//	uint8_t merkle_root_b[32];
+//
+//	uint8_t data[12];
+//
+//	struct work *seed_work;
+//
+//	bool valid;
+//
+//}clover_work_t;
 
-	struct spi_ctx *spi_ctx;
-	int reset_fd;
-} clover_chain_t;
-
-typedef struct
-{
-	uint64_t nonce2a;
-	uint8_t midstate_a[32];
-	uint8_t merkle_root_a[32];
-	uint64_t nonce2b;
-	uint8_t midstate_b[32];
-	uint8_t merkle_root_b[32];
-
-	uint8_t data[12];
-
-	struct work *seed_work;
-
-	bool valid;
-}clover_work_t;
+typedef struct _clover_chain clover_chain_t;
 
 typedef struct
 {
@@ -73,7 +65,7 @@ typedef struct
 	uint8_t txfifo;
 	int next_work_index;
 
-	clover_work_t works[CLOVER10_PENDING_WORKS];
+	struct work *works[CLOVER10_PENDING_WORKS];
 
 	uint32_t core_errors[CLOVER10_CORES_PER_CHIP];
 	uint32_t core_results[CLOVER10_CORES_PER_CHIP];
@@ -91,7 +83,21 @@ typedef struct
 
 } clover_chip_t;
 
-extern clover_nonce2_ctx_t *g_clover_ctx;
+typedef struct _clover_chain
+{
+	char *name;
+	struct spi_config spicfg;
+	pthread_mutex_t *spimutex;
+	int gpio_reset;
+	int gpio_power;
+	int gpio_plug;
+
+	struct spi_ctx *spi_ctx;
+
+	int chip_count;
+	clover_chip_t *chips;
+
+} clover_chain_t;
 
 extern int opt_clover_spi_speed;
 extern int opt_clover_chain_speed;

@@ -4254,7 +4254,7 @@ static void save_dev_error_recs(void)
 
     fclose(fp);
 
-    applog(LOG_NOTICE, "Saved %d(out of %d) dev errors", recs, g_dev_err_recs->count);
+    applog(LOG_NOTICE, "Saved %d(out of %ld) dev errors", recs, g_dev_err_recs->count);
 }
 
 void init_dev_error_rec(void)
@@ -4321,7 +4321,7 @@ void init_dev_error_rec(void)
  
     fclose(fp);
 
-    applog(LOG_NOTICE, "Loaded %d dev errors", g_dev_err_recs->count);
+    applog(LOG_NOTICE, "Loaded %ld dev errors", g_dev_err_recs->count);
 }
 
 void add_dev_error_rec(int dev_id, dev_errno errnum)

@@ -2071,9 +2071,11 @@ static void ascstatus(struct io_data *io_data, int asc, bool isjson, bool precom
 
 		status = (char *)status2str(cgpu->status);
 
+#ifdef USE_DRAGONMINT_T1
 		root = api_add_int(root, "ASC", &(cgpu->chainNum), false);
-		root = api_add_string(root, "Name", cgpu->drv->name, false);
 		root = api_add_int(root, "ID", &(cgpu->chainNum), false);
+#endif
+		root = api_add_string(root, "Name", cgpu->drv->name, false);
 		root = api_add_string(root, "Enabled", enabled, false);
 		root = api_add_string(root, "Status", status, false);
 		root = api_add_temp(root, "Temperature", &temp, false);

@@ -21,10 +21,7 @@
 #include "sha2.h"
 
 #include "clover-crc.h"
-#include "libclover.h"
 #include "driver-clover10.h"
-
-clover_nonce2_ctx_t *g_clover_ctx;
 
 pthread_mutex_t spi0mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t spi1mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -43,8 +40,8 @@ int opt_clover_device_freq = 100;
 clover_chain_t clover10_chains[] = {
 		{
 				.name = "0",
-				.chips = 0,	//use opt_clover_chips_per_chain
-				.reset_gpio = 102,//PD6 3*32 + 6
+				.chips = 0,
+				.gpio_reset = 102,//PD6 3*32 + 6
 				.spicfg = {
 						.bus = 0,
 						.cs_line = 0,
@@ -52,31 +49,7 @@ clover_chain_t clover10_chains[] = {
 						.mode = SPI_MODE_3,
 				},
 				.spimutex = &spi0mutex,
-		},
-		{
-				.name = "1",
-				.chips = 0,	//use opt_clover_chips_per_chain
-				.reset_gpio = 103,//PD7 3*32 + 7
-				.spicfg = {
-						.bus = 0,
-						.cs_line = 0,
-						.bits = 8,
-						.mode = SPI_MODE_3,
-				},
-				.spimutex = &spi1mutex,
-		},
-		{
-				.name = "2",
-				.chips = 0,	//use opt_clover_chips_per_chain
-				.reset_gpio = 104,//PD8 3*32 + 8
-				.spicfg = {
-						.bus = 0,
-						.cs_line = 0,
-						.bits = 8,
-						.mode = SPI_MODE_3,
-				},
-				.spimutex = &spi2mutex,
-		},
+		}
 };
 
 // -------- Utils  --------------
@@ -103,20 +76,6 @@ static void dumpwork(struct work *work, uint32_t nonce)
 		free(send);
 	}
 }
-static void dumpwork2(clover_work_t *cwork)
-{
-        // if (opt_hfr_dump_work)
-        {
-                char *m1 = bin2hex(cwork->midstate_a, 32);
-                char *m2 = bin2hex(cwork->midstate_b, 32);
-                char *data = bin2hex(cwork->data, 12);
-                applog(LOG_WARNING, "SendDump - [%s][%s][%s]", m1, m2, data);
-                free(m1);
-                free(m2);
-                free(data);
-        }
-}
-
 
 bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_size, int resp_size, void *result_buf)
 {
@@ -258,17 +217,17 @@ static bool set_speed(clover_chip_t *chip, int speed)
 	return true;
 }
 
-static bool send_work(clover_chip_t *chip, clover_work_t *cwork, bool flush)
+static bool send_work(clover_chip_t *chip, struct work *work)
 {
 	uint8_t data[76];
-	memcpy(data, cwork->midstate_a, 32);
-	memcpy(data + 32, cwork->midstate_b, 32);
-	memcpy(data + 64, cwork->data, 12);
+	memcpy(data, work->midstate, 32);
+	memcpy(data + 32, work->midstate2, 32);
+	memcpy(data + 64, work->data + 64, 12);
 	//dumpbin(LOG_DEBUG, "sending work:", data, sizeof(data));
-	dumpwork2(cwork);
+//	dumpwork2(cwork);
 
 	uint8_t cmd = CMD_WRITE_WORK;
-	if (flush)
+	if (chip->flush)
 	{
 		cmd = CMD_WRITE_WORK_WITH_FLUSH;
 		applog(LOG_WARNING, "Sending flush work");
@@ -298,116 +257,6 @@ bool read_nonce(clover_chip_t *chip, clover_result_t *result)
 	return true;
 }
 
-
-static void clover_midstate(unsigned char *work_data, uint8_t *merkle_root, uint8_t *midstate)
-{
-	unsigned char buf[64];
-	unsigned char data[64];
-	uint32_t *data32 = (uint32_t *)data;
-	sha256_ctx ctx;
-
-	memcpy(buf, work_data, 64);
-	memcpy(buf + 36, merkle_root, 28);
-
-	flip64(data32, buf);
-	sha256_init(&ctx);
-	sha256_update(&ctx, data, 64);
-	cg_memcpy(midstate, ctx.h, 32);
-	endian_flip32(midstate, midstate);
-}
-
-sem_t sem_work_queue, sem_queue_room;
-
-pthread_mutex_t work_queue_w_mutex = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t work_queue_r_mutex = PTHREAD_MUTEX_INITIALIZER;
-
-clover_work_t g_work_queue[CLOVER10_WORK_QUEUE_LENGTH] = {0};
-int g_work_queue_write = 0;
-int g_work_queue_read = 0;
-bool g_update_work = false;
-bool g_update_block = false;
-unsigned g_work_block = 0;
-
-static void *clover_work_generator(void *v)
-{
-
-	struct work *seed_work = NULL;
-	bool update_context = false;
-	time_t last_update = 0;
-	while (42)
-	{
-		if (!seed_work)
-		{
-			seed_work = get_work2();
-			update_context = true;
-		}
-		if (stale_work(seed_work, false))
-		{
-			applog(LOG_WARNING, "getting seed work");
-			struct work * work = get_work2();
-			applog(LOG_WARNING, "got seed work");
-			if ((work->work_block == seed_work->work_block) &&
-				(time(NULL) - last_update < 10))
-			{
-				if (strcmp(work->job_id, seed_work->job_id))
-					applog(LOG_WARNING, "too soon for jobid %s", work->job_id);//different job id
-				//else same job id
-				else
-					applog(LOG_WARNING, "should not be here");
-				discard_work(work);
-			}
-			else
-			{
-				update_context = true;
-				seed_work = work;
-				g_work_block = seed_work->work_block;
-			}
-			g_update_block = false;
-			g_update_work = false;
-		}
-
-		struct pool *pool = seed_work->pool;
-		if (update_context)
-		{
-			last_update = time(NULL);
-			cg_rlock(&pool->data_lock);
-
-			applog(LOG_WARNING, "new jobid %s, merkle %d", pool->swork.job_id, pool->merkles);
-			clover_update_nonce2_ctx(g_clover_ctx, pool->coinbase, pool->coinbase_len, pool->nonce2_offset, pool->n2size, pool->merkles, pool->swork.merkle_bin,
-					pool->header_bin, pool->sdiff, pool->nonce1, pool->ntime, pool->swork.job_id, pool->prev_block, pool);
-			cg_runlock(&pool->data_lock);
-			update_context = false;
-		}
-
-		sem_wait(&sem_queue_room);
-
-		clover_work_t *cwork;
-		mutex_lock(&work_queue_w_mutex);
-		cwork = &g_work_queue[g_work_queue_write];
-		g_work_queue_write = (g_work_queue_write + 1) % CLOVER10_WORK_QUEUE_LENGTH;
-		mutex_unlock(&work_queue_w_mutex);
-
-		int count = clover_gen_nonce2s(g_clover_ctx, &cwork->nonce2a, &cwork->nonce2b);
-
-		//assert
-		clover_gen_merkle_root_by_nonce2(g_clover_ctx, cwork->nonce2a, cwork->merkle_root_a);
-		clover_gen_merkle_root_by_nonce2(g_clover_ctx, cwork->nonce2b, cwork->merkle_root_b);
-		if (memcmp(cwork->merkle_root_a + 28, cwork->merkle_root_b + 28, 4))
-			applog(LOG_ERR, "merkle root mismatch!");
-
-		clover_midstate(seed_work->data, cwork->merkle_root_a, cwork->midstate_a);
-		clover_midstate(seed_work->data, cwork->merkle_root_b, cwork->midstate_b);
-
-		memcpy(cwork->data, cwork->merkle_root_a + 28, 4);
-		memcpy(cwork->data + 4, seed_work->data + 68, 8);
-		cwork->seed_work = seed_work;
-
-		cwork->valid = true;
-
-		sem_post(&sem_work_queue);
-	}
-	return NULL;
-}
 static bool echofile(const char *filename, const char *content)
 {
     int fd = open(filename, O_WRONLY|O_SYNC);
@@ -427,11 +276,30 @@ static bool echofile(const char *filename, const char *content)
     return true;
 }
 
-static int gpio_init(int gpio, bool active_low, bool init_value)
+static bool readfile(const char *filename, char *content)
 {
-    if (gpio == -1)
-        return -1;
+    int fd = open(filename, O_RDONLY|O_SYNC);
+    if (fd == -1)
+    {
+        applog(LOG_ERR, "file [%s] open failed:%s", filename, strerror(errno));
+        return false;
+    }
+    if (read(fd, content, 1) != 1)
+    {
+        applog(LOG_ERR, "read file [%s] failed:%s", filename, strerror(errno));
+        close(fd);
+        return false;
+    }
+    close(fd);
+    return true;
+}
+
+static bool gpio_init_output(int gpio, bool active_low, bool init_value)
+{
     char buf[100];
+
+    if (gpio == -1)
+        return false;
     //linux gpio fs driver
 
     sprintf(buf, "/sys/class/gpio/gpio%d", gpio);
@@ -440,24 +308,60 @@ static int gpio_init(int gpio, bool active_low, bool init_value)
         //export gpio
         sprintf(buf, "%d\n", gpio);
         if (!echofile("/sys/class/gpio/export", buf))
-            return -1;
+            return false;
         cgsleep_ms(100);
     }
     //setup gpio
     sprintf(buf, "/sys/class/gpio/gpio%d/active_low", gpio);
     if (!echofile(buf, active_low ? "1" : "0"))
-        return -1;
+        return false;
     sprintf(buf, "/sys/class/gpio/gpio%d/direction", gpio);
     if (!echofile(buf, init_value ? "high" : "low"))
-        return -1;
-    sprintf(buf, "/sys/class/gpio/gpio%d/value", gpio);
-    int fd = open(buf, O_WRONLY|O_SYNC);
-    if (fd == -1)
+        return false;
+    return true;
+}
+
+static bool gpio_init_input(int gpio)
+{
+    char buf[100];
+
+    if (gpio == -1)
+        return false;
+    //linux gpio fs driver
+
+    sprintf(buf, "/sys/class/gpio/gpio%d", gpio);
+    if (access(buf, F_OK))
     {
-        applog(LOG_ERR, "file [%s] open failed:%s", buf, strerror(errno));
-        return -1;
+        //export gpio
+        sprintf(buf, "%d\n", gpio);
+        if (!echofile("/sys/class/gpio/export", buf))
+            return false;
+        cgsleep_ms(100);
     }
-    return fd;
+    //setup gpio
+    sprintf(buf, "/sys/class/gpio/gpio%d/direction", gpio);
+    if (!echofile(buf, "in"))
+        return false;
+    return true;
+}
+
+
+static bool gpio_set(int gpio, bool val)
+{
+    char buf[100];
+    sprintf(buf, "/sys/class/gpio/gpio%d/value", gpio);
+
+    return echofile(buf, val ? "1" : "0");
+}
+
+static bool gpio_get(int gpio)
+{
+    char buf[100];
+    sprintf(buf, "/sys/class/gpio/gpio%d/value", gpio);
+
+    char c = 0;
+    readfile(buf, &c);
+    return c == '1' ? true : false;
 }
 
 static void clover10_detect(bool hotplug)
@@ -467,24 +371,34 @@ static void clover10_detect(bool hotplug)
 	if (hotplug)
 		return;
 
-	sem_init(&sem_work_queue, 0, 0);
-	sem_init(&sem_queue_room, 0, CLOVER10_WORK_QUEUE_LENGTH);
-
 	crcInit();
-	g_clover_ctx = clover_create_nonce2_context((1<<20) * 480 / 4);
-	if (!g_clover_ctx)
-	{
-		applog(LOG_ERR, "clover init failed:%s", strerror(errno));
-		return;
-	}
 
 	for (i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
 
-		if ((chain->reset_fd = gpio_init(chain->reset_gpio, false, false)) == -1)//default assert reset
+
+		if (!gpio_init_output(chain->gpio_reset, true, false))//default assert reset
 		{
-			applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->reset_gpio, chain->name, strerror(errno));
+			applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->gpio_reset, chain->name, strerror(errno));
+			continue;
+		}
+
+		if (!gpio_init_output(chain->gpio_power, false, false))
+		{
+			applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->gpio_power, chain->name, strerror(errno));
+			continue;
+		}
+
+		if (!gpio_init_input(chain->gpio_plug))
+		{
+			applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->gpio_plug, chain->name, strerror(errno));
+			continue;
+		}
+
+		if (!gpio_get(chain->gpio_plug))
+		{
+			applog(LOG_WARNING, "chain %d absent, skipping", i);
 			continue;
 		}
 
@@ -496,20 +410,24 @@ static void clover10_detect(bool hotplug)
 			continue;
 		}
 
+		if (!gpio_set(chain->gpio_reset, true))
+			continue;
+
+		if (!gpio_set(chain->gpio_power, true))
+			continue;
+
 		//hard reset
 		cgsleep_ms(1000);
 		//deassert reset
-		if (write(chain->reset_fd, "1", 1) != 1)
-		{
-			applog(LOG_ERR, "GPIO %d of chain %s reset failed:%s", chain->reset_gpio, chain->name, strerror(errno));
-		}
+		if (!gpio_set(chain->gpio_reset, false))
+			continue;
 
-		if (chain->chips == 0)
-			chain->chips = opt_clover_chips_per_chain;
+		if (chain->chip_count == 0)
+			chain->chip_count = opt_clover_chips_per_chain;
 
-		clover_chip_t *chips = calloc(chain->chips, sizeof(clover_chip_t));
+		clover_chip_t *chips = calloc(chain->chip_count, sizeof(clover_chip_t));
 
-		for (j=chain->chips-1; j>=0; j--)
+		for (j=chain->chip_count-1; j>=0; j--)
 		{
 			clover_chip_t *chip = &chips[j];
 			chip->id = j + 1;
@@ -522,7 +440,7 @@ static void clover10_detect(bool hotplug)
 
 		applog(LOG_INFO, "Setting chain %d speed to %d", i, opt_clover_chain_speed);
 
-		for (j=0;j<chain->chips;j++)
+		for (j=0;j<chain->chip_count;j++)
 		{
 			clover_chip_t *chip = &chips[j];
 			applog(LOG_INFO, "setting up chip %s", chip->name);
@@ -556,7 +474,7 @@ static void clover10_detect(bool hotplug)
 			//create cgpu for the chip
 			struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
 			cgpu->drv = &clover10_drv;
-			cgpu->name = chip->name;
+			cgpu->name = chain->name;
 			cgpu->threads = 1;
 			cgpu->device_data = chip;
 			add_cgpu(cgpu);
@@ -578,8 +496,6 @@ static void clover10_detect(bool hotplug)
 			}
 		}
 	}
-	pthread_t thread;
-	pthread_create(&thread, NULL, clover_work_generator, NULL);
 	return;
 }
 
@@ -595,19 +511,26 @@ static bool update_status(clover_chip_t *chip)
 	return true;
 }
 
-static clover_work_t *find_work(clover_chip_t *chip, uint8_t m0, uint8_t m1)
+static struct work *find_work(clover_chip_t *chip, uint8_t m0, uint8_t m1, uint16_t *micro_job_id)
 {
 	int i;
 	for (i=0;i<CLOVER10_PENDING_WORKS;i++)
 	{
-		clover_work_t *cwork = &chip->works[i];
-		if (!cwork->valid)
+		struct work *work = chip->works[i];
+		if (!work)
 			continue;
-		if ((m0 == cwork->midstate_a[0] && m1 == cwork->midstate_a[1])||
-			(m0 == cwork->midstate_b[0] && m1 == cwork->midstate_b[1]))
-		{
-			return cwork;
-		}
+		*micro_job_id = 0;
+		if (m0 == work->midstate[0] && m1 == work->midstate[1])
+			return work;
+		*micro_job_id = 2;
+		if (m0 == work->midstate1[0] && m1 == work->midstate1[1])
+			return work;
+		*micro_job_id = 4;
+		if (m0 == work->midstate2[0] && m1 == work->midstate2[1])
+			return work;
+		*micro_job_id = 8;
+		if (m0 == work->midstate3[0] && m1 == work->midstate3[1])
+			return work;
 	}
 	return NULL;
 }
@@ -653,10 +576,10 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		//uint32_t core = result.nonce >> (32 - 7);
 
 		int j;
-		clover_work_t *cwork = NULL;
-
-		cwork = find_work(chip, result.midstate0, result.midstate1);
-		if (!cwork)
+		struct work *work = NULL;
+		uint16_t micro_job_id;
+		work = find_work(chip, result.midstate0, result.midstate1, &micro_job_id);
+		if (!work)
 		{
 			applog(LOG_ERR, "nonce not found from chip %s , %02x-%02x-%08x-%08x",
 			chip->name,
@@ -667,75 +590,24 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		}
 		else
 		{
-			uint32_t *work_ntime = (uint32_t *)(cwork->data + 4);
-
-			struct work *s = copy_work_noffset(cwork->seed_work, result.ntime - be32toh(*work_ntime));
-			//decide which nonce2
-			if (result.midstate0 == cwork->midstate_a[0] && result.midstate1 == cwork->midstate_a[1])
-			{
-				//work a
-				s->nonce2 = cwork->nonce2a;
-				cg_memcpy(s->data + 36, cwork->merkle_root_a, 32);
-			}
-			else
-			{
-				//second work
-				s->nonce2 = cwork->nonce2b;
-				cg_memcpy(s->data + 36, cwork->merkle_root_b, 32);
-			}
-			cgtime(&chip->last_nonce_time);	//only if the result is correct
-
-			if (!submit_nonce(thr, s, result.nonce))
-			{
-				dumpwork(s, result.nonce);
-				applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
+			uint32_t *work_ntime = (uint32_t *)(work->data + 4);
+			work->micro_job_id = micro_job_id;
+			memcpy(work->data, &(work->pool->vmask_001[micro_job_id]), 4);
+			if (!submit_noffset_nonce(thr, work, result.nonce, result.ntime - be32toh(*work_ntime))) {
+				dumpwork(work, result.nonce);
+				applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x-%04x",
 				chip->name,
 				result.midstate0,
-									result.midstate1,
-									result.nonce, result.ntime);
-
+				result.midstate1,
+				result.nonce,
+				result.ntime,
+				micro_job_id);
 			}
 			else
 			{
-				applog(LOG_WARNING, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.midstate0, result.midstate1, result.nonce, result.ntime, (int)share_diff(s), s->job_id);
+				applog(LOG_WARNING, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.midstate0, result.midstate1, result.nonce, result.ntime, (int)share_diff(work), work->job_id);
 				nonces++;
 			}
-			free_work(s);
-		}
-	}
-
-	if (chip->flush || chip->rxfifo < opt_clover_rx_fifo_length)
-	{
-		while(42)
-		{
-			sem_wait(&sem_work_queue);
-			mutex_lock(&work_queue_r_mutex);
-			clover_work_t * cwork = &g_work_queue[g_work_queue_read];
-			g_work_queue_read = (g_work_queue_read + 1) % CLOVER10_WORK_QUEUE_LENGTH;
-			mutex_unlock(&work_queue_r_mutex);
-			sem_post(&sem_queue_room);
-
-			if (!stale_work(cwork->seed_work, true))
-			{
-				if (((cwork->midstate_a[0] == cwork->midstate_b[0])&&(cwork->midstate_a[1] == cwork->midstate_b[1]))||
-					find_work(chip, cwork->midstate_a[0], cwork->midstate_a[1])||
-					find_work(chip, cwork->midstate_b[0], cwork->midstate_b[1]))
-				{
-					applog(LOG_WARNING, "Duplicated work m0 && m1, discarding.");
-					continue;
-				}
-
-				cg_memcpy(&chip->works[chip->next_work_index], cwork, sizeof(*cwork));
-				chip->next_work_index = (chip->next_work_index + 1) % CLOVER10_PENDING_WORKS;
-
-				if (!send_work(chip, cwork, chip->flush))
-				{
-					applog(LOG_ERR, "write work to chip %s failed", chip->name);
-				}
-				chip->flush = false;
-				break;
-			}
-			//else stale, ignore
 		}
 	}
 
@@ -743,7 +615,6 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 
 	return ((int64_t)nonces << 32) * chip->device_diff;
 }
-/*
 static bool clover10_queue_full(struct cgpu_info *cgpu)
 {
 	clover_chip_t *chip = cgpu->device_data;
@@ -756,14 +627,14 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 
 		if (!work)
 			return false;
-		if (((work->midstate[0] == work->midstate2[0])&&(work->midstate[1] == work->midstate2[1]))||
-			find_work(chip, work->midstate[0], work->midstate[1])||
-			find_work(chip, work->midstate2[0], work->midstate2[1]))
-		{
-			applog(LOG_WARNING, "Duplicated work m0 && m1, discarding.");
-			work_completed(cgpu, work);
-			return false;
-		}
+//		if (((work->midstate[0] == work->midstate2[0])&&(work->midstate[1] == work->midstate2[1]))||
+//			find_work(chip, work->midstate[0], work->midstate[1])||
+//			find_work(chip, work->midstate2[0], work->midstate2[1]))
+//		{
+//			applog(LOG_WARNING, "Duplicated work m0 && m1, discarding.");
+//			work_completed(cgpu, work);
+//			return false;
+//		}
 
 		if (chip->works[chip->next_work_index])
 		{
@@ -781,7 +652,7 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 	//always return true to prevent getting stuck of the flow
 	return true;
 }
-*/
+
 static void clover10_flush_work(struct cgpu_info *cgpu)
 {
 	clover_chip_t *chip = cgpu->device_data;
@@ -790,7 +661,6 @@ static void clover10_flush_work(struct cgpu_info *cgpu)
 //	chip->rxfifo = 0;	//直接清空队列计数，触发send work
 //	g_clover_ctx->context_flush = true;
 	applog(LOG_WARNING, "mark flush the queue");
-	g_update_block = true;
 }
 
 static void clover10_get_statline_before(char *buf, size_t len, struct cgpu_info *cgpu)
@@ -805,36 +675,17 @@ static void clover10_get_statline_before(char *buf, size_t len, struct cgpu_info
 		);
 }
 
-static void clover10_update_work(struct cgpu_info *cgpu)
-{
-	struct timeval now;
-//	if (g_clover_ctx->context_flush)
-//		return;
-//	cgtime(&now);
-//	if (now.tv_sec - g_clover_ctx->job_time.tv_sec > opt_clover_update_interval)
-//	{
-//		applog(LOG_WARNING, "Signal update work");
-////		g_clover_ctx->context_flush = true;
-//	}
-//	else
-//	{
-//		applog(LOG_WARNING, "Update work request is too soon to be processed");
-//	}
-
-	g_update_work = true;
-}
-
 struct device_drv clover10_drv = {
 	.drv_id = DRIVER_clover10,
 	.dname = "Clover10",
 	.name = "Clover10",
 	.drv_detect = clover10_detect,
 
-	.hash_work = hash_driver_work,
+	.hash_work = hash_queued_work,
 	.scanwork = clover10_scanwork,
-//	.queue_full = clover10_queue_full,
+	.queue_full = clover10_queue_full,
 	.flush_work = clover10_flush_work,
-	.update_work = clover10_update_work,
+	//.update_work = clover10_update_work,
 	// .thread_shutdown = hfr_shutdown,
 	// .thread_init = clover10_thread_init,
 	// .identify_device = hfr_identify,

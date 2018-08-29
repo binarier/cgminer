@@ -95,7 +95,6 @@ char *curly = ":D";
 #endif
 
 #ifdef USE_CLOVER10
-#include "libclover.h"
 #include "driver-clover10.h"
 #endif
 
