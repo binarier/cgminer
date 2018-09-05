@@ -221,9 +221,9 @@ static bool send_work(clover_chip_t *chip, struct work *work)
 {
 	uint8_t data[76];
 	memcpy(data, work->midstate, 32);
-	memcpy(data + 32, work->midstate2, 32);
+	memcpy(data + 32, work->midstate1, 32);
 	memcpy(data + 64, work->data + 64, 12);
-	//dumpbin(LOG_DEBUG, "sending work:", data, sizeof(data));
+	dumpbin(LOG_WARNING, "sending work:", data, sizeof(data));
 //	dumpwork2(cwork);
 
 	uint8_t cmd = CMD_WRITE_WORK;
@@ -231,6 +231,7 @@ static bool send_work(clover_chip_t *chip, struct work *work)
 	{
 		cmd = CMD_WRITE_WORK_WITH_FLUSH;
 		applog(LOG_WARNING, "Sending flush work");
+		chip->flush = false;
 	}
 	if (!command_transfer(chip, cmd, data, sizeof(data), 0, NULL))
 	{
@@ -377,7 +378,7 @@ static void clover10_detect(bool hotplug)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
 
-
+/*
 		if (!gpio_init_output(chain->gpio_reset, true, false))//default assert reset
 		{
 			applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->gpio_reset, chain->name, strerror(errno));
@@ -401,7 +402,7 @@ static void clover10_detect(bool hotplug)
 			applog(LOG_WARNING, "chain %d absent, skipping", i);
 			continue;
 		}
-
+*/
 		//first set spi to default lowest speed to config chips
 		chain->spicfg.speed = CLOVER10_SPI_DEFAULT_SPEED;
 		if (!(chain->spi_ctx = spi_init(&chain->spicfg)))
@@ -409,18 +410,18 @@ static void clover10_detect(bool hotplug)
 			applog(LOG_ERR, "SPI %d.%d init failed:%s", chain->spicfg.bus, chain->spicfg.cs_line,  strerror(errno));
 			continue;
 		}
-
+/*
 		if (!gpio_set(chain->gpio_reset, true))
 			continue;
 
 		if (!gpio_set(chain->gpio_power, true))
 			continue;
-
+*/
 		//hard reset
 		cgsleep_ms(1000);
 		//deassert reset
-		if (!gpio_set(chain->gpio_reset, false))
-			continue;
+//		if (!gpio_set(chain->gpio_reset, false))
+//			continue;
 
 		if (chain->chip_count == 0)
 			chain->chip_count = opt_clover_chips_per_chain;
@@ -525,12 +526,14 @@ static struct work *find_work(clover_chip_t *chip, uint8_t m0, uint8_t m1, uint1
 		*micro_job_id = 2;
 		if (m0 == work->midstate1[0] && m1 == work->midstate1[1])
 			return work;
+/*
 		*micro_job_id = 4;
 		if (m0 == work->midstate2[0] && m1 == work->midstate2[1])
 			return work;
 		*micro_job_id = 8;
 		if (m0 == work->midstate3[0] && m1 == work->midstate3[1])
 			return work;
+*/
 	}
 	return NULL;
 }
@@ -590,10 +593,12 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		}
 		else
 		{
-			uint32_t *work_ntime = (uint32_t *)(work->data + 4);
 			work->micro_job_id = micro_job_id;
 			memcpy(work->data, &(work->pool->vmask_001[micro_job_id]), 4);
-			if (!submit_noffset_nonce(thr, work, result.nonce, result.ntime - be32toh(*work_ntime))) {
+			//uint32_t *work_ntime = (uint32_t *)(work->data + 4);
+			set_work_ntime(work, result.ntime);
+//			if (!submit_noffset_nonce(thr, work, result.nonce, result.ntime - be32toh(*work_ntime))) {
+			if (!submit_nonce(thr, work, result.nonce)) {
 				dumpwork(work, result.nonce);
 				applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x-%04x",
 				chip->name,
