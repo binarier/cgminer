@@ -348,6 +348,7 @@ AC_ARG_ENABLE([clover10],
 	)
 if test "x$clover10" = xyes; then
 	AC_DEFINE([USE_CLOVER10], [1], [Defined to 1 if Clover10 support is wanted])
+	AC_DEFINE([USE_VMASK], [1], [Defined to 1 if version mask rolling is wanted])
 	drivercount=x$drivercount
 fi
 AM_CONDITIONAL([HAS_CLOVER10], [test x$clover10 = xyes])
