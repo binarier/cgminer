@@ -14,9 +14,9 @@
 
 #define CLOVER10_WORK_FIFO_LENGTH 128
 #define CLOVER10_SPI_RETRY_COUNT 3
-#define CLOVER10_CORES_PER_CHIP 128
+#define CLOVER10_CORES_PER_CHIP 63
 #define CLOVER10_PENDING_WORKS 20
-#define CLOVER10_MAX_CHIPS 68
+#define CLOVER10_MAX_CHIPS 1
 
 #define CLOVER10_XTAL_FREQ 24000000
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
@@ -98,6 +98,14 @@ typedef struct _clover_chain
 	clover_chip_t *chips;
 
 } clover_chain_t;
+
+typedef struct
+{
+	int freq;
+	int p;
+	int m;
+	int s;
+}clover_pll_t;
 
 extern int opt_clover_spi_speed;
 extern int opt_clover_chain_speed;
