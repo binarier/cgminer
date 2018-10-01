@@ -122,7 +122,7 @@ clover_pll_t clover10_pll[] =  {
 clover_chain_t clover10_chains[] = {
 		{
 				.name = "0",
-				.chip_count = 3,
+				.chip_count = 9,
 				.gpio_reset = 75,//PC15 2*32 + 15
 				.spicfg = {
 						.bus = 0,
@@ -615,8 +615,28 @@ static void clover10_detect(bool hotplug)
 
 		applog(LOG_INFO, "Setting chain %d speed to %d", i, opt_clover_chain_speed);
 
+                uint64_t mask = 0;
+                for (int i = 0;i<CLOVER10_CORES_PER_CHIP;i++)
+                {
+                        mask <<=1;
+			mask |= 1;
+                        for (j=0;j<chain->chip_count;j++)
+                        {
+                                clover_chip_t *chip = &chips[j];
+
+                                if (!write_register(chip, 0x9, mask & 0xffffffff)||
+                                        !write_register(chip, 0xa, (uint32_t)((mask >> 32 )&0xffffffff)))
+                                {
+                                        applog(LOG_WARNING, "chip %s set coresfailed, ignored", chip->name);
+                                        continue;
+                                }
+                        }
+                }
+		applog(LOG_WARNING, "all cores closed");
+		cgsleep_ms(10000);
+
 		for (j=0;j<chain->chip_count;j++)
-		{
+		{	
 			clover_chip_t *chip = &chips[j];
 			applog(LOG_INFO, "setting up chip %s", chip->name);
 
@@ -631,13 +651,6 @@ static void clover10_detect(bool hotplug)
 				continue;
 			}
 
-			if (!write_register(chip, 0x9, 0xffffffff)||
-				!write_register(chip, 0xa, 0xffffffff))
-			{
-				applog(LOG_WARNING, "chip %s close cores failed, ignored", chip->name);
-				continue;
-			}
-			
 			if (!write_register(chip, 0, 0x8|0x1))
 			{
 				applog(LOG_WARNING, "chip %s soft reset failed, ignored", chip->name);
@@ -672,7 +685,7 @@ static void clover10_detect(bool hotplug)
 		
 		int delay = 50;
 		applog(LOG_WARNING, "boosting power, opening %d dual-cores with interval of %d ms...", CLOVER10_CORES_PER_CHIP, delay);
-		uint64_t mask = 0;
+		mask = 0;
 		mask = ~mask;
 		for (int i = 0;i<CLOVER10_CORES_PER_CHIP;i++)
 		{
@@ -739,10 +752,12 @@ static struct work *find_work(clover_chip_t *chip, uint8_t m0, uint8_t m1, uint1
 		struct work *work = chip->works[i];
 		if (!work)
 			continue;
-		*micro_job_id = 0;
+		if (micro_job_id)
+			*micro_job_id = 0;
 		if (m0 == work->midstate[0] && m1 == work->midstate[1])
 			return work;
-		*micro_job_id = 2;
+		if (micro_job_id)
+			*micro_job_id = 2;
 		if (m0 == work->midstate1[0] && m1 == work->midstate1[1])
 			return work;
 /*
@@ -812,12 +827,12 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		}
 		else
 		{
-			work->micro_job_id = micro_job_id;
-			memcpy(work->data, &(work->pool->vmask_001[micro_job_id]), 4);
+			struct work *sw = copy_work(work);
+			sw->micro_job_id = micro_job_id;
+			memcpy(sw->data, &(work->pool->vmask_001[micro_job_id]), 4);
 			//uint32_t *work_ntime = (uint32_t *)(work->data + 4);
-			set_work_ntime(work, result.ntime);
-//			if (!submit_noffset_nonce(thr, work, result.nonce, result.ntime - be32toh(*work_ntime))) {
-			if (!submit_nonce(thr, work, result.nonce)) {
+			set_work_ntime(sw, result.ntime);
+			if (!submit_nonce(thr, sw, result.nonce)) {
 				dumpwork(work, result.nonce);
 				applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x-%04x",
 				chip->name,
@@ -832,6 +847,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 				applog(LOG_WARNING, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.midstate0, result.midstate1, result.nonce, result.ntime, (int)share_diff(work), work->job_id);
 				nonces++;
 			}
+			free_work(sw);
 		}
 	}
 
@@ -851,14 +867,14 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 
 		if (!work)
 			return false;
-//		if (((work->midstate[0] == work->midstate2[0])&&(work->midstate[1] == work->midstate2[1]))||
-//			find_work(chip, work->midstate[0], work->midstate[1])||
-//			find_work(chip, work->midstate2[0], work->midstate2[1]))
-//		{
-//			applog(LOG_WARNING, "Duplicated work m0 && m1, discarding.");
-//			work_completed(cgpu, work);
-//			return false;
-//		}
+		if (((work->midstate[0] == work->midstate1[0])&&(work->midstate[1] == work->midstate1[1]))||
+			find_work(chip, work->midstate[0], work->midstate[1], NULL)||
+			find_work(chip, work->midstate1[0], work->midstate1[1], NULL))
+		{
+			applog(LOG_WARNING, "Duplicated work m0 && m1, discarding.");
+			work_completed(cgpu, work);
+			return false;
+		}
 
 		if (chip->works[chip->next_work_index])
 		{
