@@ -36,89 +36,7 @@ int opt_clover_chips_per_chain = 63;
 int opt_clover_device_diff = 2;
 int opt_clover_pool_interval_ms = 100;
 int opt_clover_device_freq = 100;
-
-clover_pll_t clover10_pll[] =  {
-	//freq,p,m,s
-{24	,3	 ,192, 	6},
-{30	,3	 ,240, 	6},
-{40	,3	 ,160, 	5},
-{50	,3	 ,200, 	5},
-{60	,3	 ,240, 	5},
-{70	,3	 ,140, 	4},
-{80	,3	 ,160, 	4},
-{90	,3	 ,180, 	4},
-{100	,3	 ,200, 	4},
-{110	,3	 ,220, 	4},
-{120	,3	 ,240, 	4},
-{130	,3	 ,130, 	3},
-{140	,3	 ,140, 	3},
-{150	,3	 ,150, 	3},
-{160	,3	 ,160, 	3},
-{170	,3	 ,170, 	3},
-{180	,3	 ,180, 	3},
-{190	,3	 ,190, 	3},
-{200	,3	 ,200, 	3},
-{210	,3	 ,210, 	3},
-{220	,3	 ,220, 	3},
-{230	,3	 ,230, 	3},
-{240	,3	 ,240, 	3},
-{250	,3	 ,250, 	3},
-{260	,3	 ,260, 	3},
-{270	,3	 ,270, 	3},
-{280	,3	 ,280, 	3},
-{290	,3	 ,145, 	2},
-{300	,3	 ,150, 	2},
-{310	,3	 ,155, 	2},
-{320	,3	 ,160, 	2},
-{330	,3	 ,165, 	2},
-{340	,3	 ,170, 	2},
-{350	,3	 ,175, 	2},
-{360	,3	 ,180, 	2},
-{370	,3	 ,185, 	2},
-{380	,3	 ,190, 	2},
-{390	,3	 ,195, 	2},
-{400	,3	 ,200, 	2},
-{410	,3	 ,205, 	2},
-{420	,3	 ,210, 	2},
-{430	,3	 ,215, 	2},
-{440	,3	 ,220, 	2},
-{450	,3	 ,225, 	2},
-{460	,3	 ,230, 	2},
-{470	,3	 ,235, 	2},
-{480	,3	 ,240, 	2},
-{490	,3	 ,245, 	2},
-{500	,3	 ,250, 	2},
-{510	,3	 ,255, 	2},
-{520	,3	 ,260, 	2},
-{530	,3	 ,265, 	2},
-{540	,3	 ,270, 	2},
-{550	,3	 ,275, 	2},
-{560	,3	 ,280, 	2},
-{570	,3	 ,285, 	2},
-{580	,3	 ,290, 	2},
-{590	,3	 ,295, 	2},
-{600	,3	 ,300, 	2},
-{610	,3	 , 305 , 	2},
-{620	,3	 , 310 , 	2},
-{630	,3	 , 315 , 	2},
-{640	,3	 , 320 , 	2},
-{650	,3	 , 325 , 	2},
-{660	,3	 , 330 , 	2},
-{670	,3	 , 335 , 	2},
-{680	,3	 , 340 , 	2},
-{690	,3	 ,172, 	1},
-{700	,3	 ,175, 	1},
-{710	,3	 ,177, 	1},
-{720	,3	 ,180, 	1},
-{730	,3	 ,182, 	1},
-{740	,3	 ,185, 	1},
-{750	,3	 ,187, 	1},
-{760	,3	 ,190, 	1},
-
-
-
-};
-
+bool opt_clover_dump_work = true;
 clover_chain_t clover10_chains[] = {
 		{
 				.name = "0",
@@ -131,6 +49,8 @@ clover_chain_t clover10_chains[] = {
 						.mode = SPI_MODE_3,
 				},
 				.spimutex = &spi0mutex,
+//				.freq_fine_rates = {1, 1, 1, 1.075, 1.075, 1.075, 1, 1, 1},
+				.freq_fine_rates = {1, 1, 1, 1, 1, 1, 1, 1, 1},
 		}
 };
 
@@ -145,7 +65,7 @@ static void dumpbin(int level, char *prefix, uint8_t *buff, int len)
 
 static void dumpwork(struct work *work, uint32_t nonce)
 {
-	// if (opt_hfr_dump_work)
+	if (opt_clover_dump_work)
 	{
 		uint8_t data[44];
 		memcpy(data, work->midstate, 32);
@@ -607,7 +527,7 @@ static void clover10_detect(bool hotplug)
 			clover_chip_t *chip = &chips[j];
 			chip->id = j + 1;
 			chip->device_diff = opt_clover_device_diff;
-			chip->device_freq = opt_clover_device_freq;
+			chip->device_freq = (int)(opt_clover_device_freq * chain->freq_fine_rates[j]);
 			chip->chain = chain;
 			chip->flush = true;
 			sprintf(chip->name, "C10-%d.%d", i, chip->id);
@@ -615,23 +535,24 @@ static void clover10_detect(bool hotplug)
 
 		applog(LOG_INFO, "Setting chain %d speed to %d", i, opt_clover_chain_speed);
 
-                uint64_t mask = 0;
-                for (int i = 0;i<CLOVER10_CORES_PER_CHIP;i++)
+		applog(LOG_WARNING, "closing all cores...");
+        uint64_t mask = 0;
+        for (int i = 0;i<CLOVER10_CORES_PER_CHIP;i++)
+        {
+                mask <<=1;
+				mask |= 1;
+                for (j=0;j<chain->chip_count;j++)
                 {
-                        mask <<=1;
-			mask |= 1;
-                        for (j=0;j<chain->chip_count;j++)
-                        {
-                                clover_chip_t *chip = &chips[j];
+                        clover_chip_t *chip = &chips[j];
 
-                                if (!write_register(chip, 0x9, mask & 0xffffffff)||
-                                        !write_register(chip, 0xa, (uint32_t)((mask >> 32 )&0xffffffff)))
-                                {
-                                        applog(LOG_WARNING, "chip %s set coresfailed, ignored", chip->name);
-                                        continue;
-                                }
+                        if (!write_register(chip, 0x9, mask & 0xffffffff)||
+                                !write_register(chip, 0xa, (uint32_t)((mask >> 32 )&0xffffffff)))
+                        {
+                                applog(LOG_WARNING, "chip %s set coresfailed, ignored", chip->name);
+                                continue;
                         }
                 }
+        }
 		applog(LOG_WARNING, "all cores closed");
 		cgsleep_ms(10000);
 
@@ -645,7 +566,7 @@ static void clover10_detect(bool hotplug)
 				applog(LOG_WARNING, "chip %s set speed failed, ignored", chip->name);
 				continue;
 			}
-			if (!set_pll(chip, opt_clover_device_freq))
+			if (!set_pll(chip, chip->device_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				continue;
@@ -784,6 +705,8 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 
 	if (!chip->enabled)
 		return 0;
+	if (cgpu->shutdown)
+		return 0;
 
 	//process auto restart
 	struct timeval now;
@@ -833,7 +756,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 			//uint32_t *work_ntime = (uint32_t *)(work->data + 4);
 			set_work_ntime(sw, result.ntime);
 			if (!submit_nonce(thr, sw, result.nonce)) {
-				dumpwork(work, result.nonce);
+				dumpwork(sw, result.nonce);
 				applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x-%04x",
 				chip->name,
 				result.midstate0,
@@ -844,7 +767,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 			}
 			else
 			{
-				applog(LOG_WARNING, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.midstate0, result.midstate1, result.nonce, result.ntime, (int)share_diff(work), work->job_id);
+				applog(LOG_WARNING, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.midstate0, result.midstate1, result.nonce, result.ntime, (int)share_diff(sw), sw->job_id);
 				nonces++;
 			}
 			free_work(sw);
@@ -860,6 +783,11 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 	clover_chip_t *chip = cgpu->device_data;
 	if (!chip->enabled)
 		return true;
+	if (cgpu->shutdown)
+	{
+		applog(LOG_ERR, "shutdown");
+		return true;
+	}
 
 	if (chip->rxfifo < opt_clover_rx_fifo_length)
 	{
@@ -915,6 +843,14 @@ static void clover10_get_statline_before(char *buf, size_t len, struct cgpu_info
 		);
 }
 
+static void clover_thread_shutdown(struct thr_info *thr)
+{
+    if ((thr != NULL) && (thr->cgpu != NULL)) {
+ 		clover_chip_t *chip = thr->cgpu->device_data;
+        applog(LOG_WARNING, "chip%s: power down", chip->name);
+    }
+}
+
 struct device_drv clover10_drv = {
 	.drv_id = DRIVER_clover10,
 	.dname = "Clover10",
@@ -925,10 +861,8 @@ struct device_drv clover10_drv = {
 	.scanwork = clover10_scanwork,
 	.queue_full = clover10_queue_full,
 	.flush_work = clover10_flush_work,
-	//.update_work = clover10_update_work,
-	// .thread_shutdown = hfr_shutdown,
-	// .thread_init = clover10_thread_init,
-	// .identify_device = hfr_identify,
 	.get_statline_before = clover10_get_statline_before,
 	.min_diff = 1,
+	.thread_shutdown = clover_thread_shutdown
+
 };

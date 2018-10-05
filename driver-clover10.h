@@ -12,11 +12,10 @@
 
 #define CLOVER10_SPI_DUMMY_MAX 4
 
-#define CLOVER10_WORK_FIFO_LENGTH 128
 #define CLOVER10_SPI_RETRY_COUNT 3
 #define CLOVER10_CORES_PER_CHIP 63
 #define CLOVER10_PENDING_WORKS 40
-#define CLOVER10_MAX_CHIPS 1
+#define CLOVER10_MAX_CHIPS 63
 
 #define CLOVER10_XTAL_FREQ 24000000
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
@@ -75,12 +74,6 @@ typedef struct
 	//用来标记清空队列
 	bool flush;
 
-	//stat
-	int stat_auto_restart;
-	int stat_err_invalid;
-	int stat_err_not_found;
-	int stat_ok_result;
-
 } clover_chip_t;
 
 typedef struct _clover_chain
@@ -96,6 +89,8 @@ typedef struct _clover_chain
 
 	int chip_count;
 	clover_chip_t *chips;
+	
+	double freq_fine_rates[CLOVER10_MAX_CHIPS];
 
 } clover_chain_t;
 
@@ -115,4 +110,5 @@ extern int opt_clover_chips_per_chain;
 extern int opt_clover_device_diff;
 extern int opt_clover_pool_interval_ms;
 extern int opt_clover_device_freq;
+extern bool opt_clover_dump_work;
 #endif
