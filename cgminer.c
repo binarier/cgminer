@@ -186,16 +186,13 @@ bool opt_compact;
 bool opt_decode;
 const int opt_cutofftemp = 95;
 int opt_log_interval = 5;
-static const int max_queue = 10;
+static const int max_queue = 1;
 const int max_scantime = 60;
 const int max_expiry = 600;
 uint64_t global_hashrate;
 unsigned long global_quota_gcd = 1;
 time_t last_getwork;
 int opt_pool_fallback = 120;
-uint64_t temp_boost_usec = 0;
-uint32_t temp_boost_count = 0;
-uint32_t temp_boost_merkle = 0;
 #if defined(USE_USBUTILS)
 int nDevs;
 #endif
@@ -4451,6 +4448,7 @@ static void kill_mining(void)
 	/* Kill the mining threads*/
 	for (i = 0; i < mining_threads; i++) {
 		pthread_t *pth = NULL;
+		forcelog(LOG_ERR, "Killing %d", i);
 
 		thr = get_thread(i);
 		if (thr && PTH(thr) != 0L)
@@ -4470,6 +4468,7 @@ static void wait_mining(void)
 	/* Kill the mining threads*/
 	for (i = 0; i < mining_threads; i++) {
 		pthread_t *pth = NULL;
+		forcelog(LOG_ERR, "Waiting %d", i);
 
 		thr = get_thread(i);
 		if (thr && PTH(thr) != 0L)
@@ -4508,7 +4507,10 @@ static void __kill_work(void)
 	kill_timeout(thr);
 
 	forcelog(LOG_DEBUG, "Shutting down mining threads");
+	forcelog(LOG_ERR, "Shutting down mining threads %d", mining_threads);
 	for (i = 0; i < mining_threads; i++) {
+		forcelog(LOG_ERR, "Shutting %d", i);
+
 		struct cgpu_info *cgpu;
 
 		thr = get_thread(i);
@@ -4518,11 +4520,12 @@ static void __kill_work(void)
 		if (!cgpu)
 			continue;
 
+		forcelog(LOG_ERR, "Shutting 2 %d", i);
 		cgpu->shutdown = true;
 	}
-
+	sleep(1);
 	/* Give the threads a chance to shut down gracefully */
-	cg_completion_timeout(&wait_mining, NULL, 3000);
+	//cg_completion_timeout(&wait_mining, NULL, 3000);
 	/* Kill the threads and wait for them to return if not */
 	cg_completion_timeout(&kill_mining, NULL, 3000);
 
@@ -9400,12 +9403,6 @@ void print_summary(void)
 	applog(LOG_WARNING, "Work items generated locally: %d", local_work);
 	applog(LOG_WARNING, "Submitting work remotely delay occasions: %d", total_ro);
 	applog(LOG_WARNING, "New blocks detected on network: %d\n", new_blocks);
-
-	applog(LOG_WARNING, "boost count: %u", temp_boost_count);
-	applog(LOG_WARNING, "boost usec: %"PRIu64, temp_boost_usec);
-	applog(LOG_WARNING, "boost rate: %.2f  work / sec", temp_boost_count * 1000000.0 / temp_boost_usec);
-	applog(LOG_WARNING, "boost merkle: %"PRIu32, temp_boost_merkle);
-	applog(LOG_WARNING, "boost rate: %.2f  merkle / sec", temp_boost_merkle* 1000000.0 / temp_boost_usec);
 
 	if (total_pools > 1) {
 		for (i = 0; i < total_pools; i++) {
