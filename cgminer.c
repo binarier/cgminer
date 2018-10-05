@@ -4448,7 +4448,6 @@ static void kill_mining(void)
 	/* Kill the mining threads*/
 	for (i = 0; i < mining_threads; i++) {
 		pthread_t *pth = NULL;
-		forcelog(LOG_ERR, "Killing %d", i);
 
 		thr = get_thread(i);
 		if (thr && PTH(thr) != 0L)
@@ -4468,7 +4467,6 @@ static void wait_mining(void)
 	/* Kill the mining threads*/
 	for (i = 0; i < mining_threads; i++) {
 		pthread_t *pth = NULL;
-		forcelog(LOG_ERR, "Waiting %d", i);
 
 		thr = get_thread(i);
 		if (thr && PTH(thr) != 0L)
@@ -4507,7 +4505,6 @@ static void __kill_work(void)
 	kill_timeout(thr);
 
 	forcelog(LOG_DEBUG, "Shutting down mining threads");
-	forcelog(LOG_ERR, "Shutting down mining threads %d", mining_threads);
 	for (i = 0; i < mining_threads; i++) {
 		forcelog(LOG_ERR, "Shutting %d", i);
 
