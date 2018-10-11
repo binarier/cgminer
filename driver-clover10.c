@@ -40,8 +40,9 @@ bool opt_clover_dump_work = true;
 clover_chain_t clover10_chains[] = {
 		{
 				.name = "0",
-				.chip_count = 9,
-				.gpio_reset = 75,//PC15 2*32 + 15
+				.chip_count = 1,
+				.gpio_reset = 74,//PC11 2*32 + 11
+				.gpio_cs = 70,//PC6
 				.spicfg = {
 						.bus = 0,
 						.cs_line = 0,
@@ -49,10 +50,26 @@ clover_chain_t clover10_chains[] = {
 						.mode = SPI_MODE_3,
 				},
 				.spimutex = &spi0mutex,
-//				.freq_fine_rates = {1, 1, 1, 1.075, 1.075, 1.075, 1, 1, 1},
+				.freq_fine_rates = {1, 1, 1, 1, 1, 1, 1, 1, 1},
+		},
+		{
+				.name = "1",
+				.chip_count = 1,
+				.gpio_reset = 74,//PC10 2*32 + 10
+				.gpio_cs = 68,//PC4
+				.spicfg = {
+						.bus = 0,
+						.cs_line = 0,
+						.bits = 8,
+						.mode = SPI_MODE_3,
+				},
+				.spimutex = &spi0mutex,
 				.freq_fine_rates = {1, 1, 1, 1, 1, 1, 1, 1, 1},
 		}
 };
+
+
+static bool gpio_set(int gpio, bool val);
 
 // -------- Utils  --------------
 
@@ -127,7 +144,12 @@ bool command_transfer(clover_chip_t *chip, uint8_t cmd, uint8_t *data, int req_s
 	dumpbin(LOG_DEBUG, "SPI Send:", tx_buf, length);
 
 	pthread_mutex_lock(chip->chain->spimutex);
+	if (chip->chain->gpio_cs) {
+		gpio_set(chip->chain->gpio_cs, true);
+	}
 	int spi_result = spi_transfer(chip->chain->spi_ctx, tx_buf, rx_buf, length);
+	if (chip->chain->gpio_cs)
+		gpio_set(chip->chain->gpio_cs, false);
 	pthread_mutex_unlock(chip->chain->spimutex);
 
 	if (!spi_result)
@@ -478,6 +500,14 @@ static void clover10_detect(bool hotplug)
 			continue;
 		}
 
+        if (chain->spimutex && chain->gpio_cs)
+        {
+                if (!gpio_init_output(chain->gpio_cs, true, false))//default assert reset
+                {
+                        applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->gpio_cs, chain->name, strerror(errno));
+                        continue;
+                }
+        }
 /*
 		if (!gpio_init_output(chain->gpio_power, false, false))
 		{

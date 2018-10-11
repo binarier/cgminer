@@ -84,6 +84,7 @@ typedef struct _clover_chain
 	int gpio_reset;
 	int gpio_power;
 	int gpio_plug;
+	int gpio_cs;    //使用普通gpio当做cs
 
 	struct spi_ctx *spi_ctx;
 
