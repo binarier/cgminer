@@ -40,8 +40,8 @@ bool opt_clover_dump_work = true;
 clover_chain_t clover10_chains[] = {
 		{
 				.name = "0",
-				.chip_count = 1,
-				.gpio_reset = 74,//PC11 2*32 + 11
+				.chip_count = 0,
+				.gpio_reset = 75,//PC11 2*32 + 11
 				.gpio_cs = 70,//PC6
 				.spicfg = {
 						.bus = 0,
@@ -52,7 +52,7 @@ clover_chain_t clover10_chains[] = {
 				.spimutex = &spi0mutex,
 				.freq_fine_rates = {1, 1, 1, 1, 1, 1, 1, 1, 1},
 		},
-		{
+/*		{
 				.name = "1",
 				.chip_count = 1,
 				.gpio_reset = 74,//PC10 2*32 + 10
@@ -66,6 +66,7 @@ clover_chain_t clover10_chains[] = {
 				.spimutex = &spi0mutex,
 				.freq_fine_rates = {1, 1, 1, 1, 1, 1, 1, 1, 1},
 		}
+*/
 };
 
 
@@ -236,7 +237,7 @@ static bool set_pll(clover_chip_t *chip, int freq_mhz)
 	int s,m,p,freq;
 	uint64_t fvco;
 	freq = freq_mhz * 1000000;
-	p = 3;
+	p = 4;
 	for (s=6;s>=0;s--)
 	{
 		fvco = (uint64_t)freq * (1 << s);
@@ -481,6 +482,34 @@ static bool gpio_get(int gpio)
     return c == '1' ? true : false;
 }
 
+static bool setvid(uint8_t id)
+{
+	uint8_t buf[5];	
+    buf[0] = 0xaa;
+    buf[1] = 0x2;
+    buf[2] = 0x1;
+    buf[3] = id;
+    buf[4] = (~(buf[1]+buf[2]+buf[3]))+1;
+
+	char *filename = "/dev/ttyS3";
+    int fd = open(filename, O_WRONLY|O_SYNC);
+    if (fd == -1)
+    {
+        applog(LOG_ERR, "file [%s] open failed:%s", filename, strerror(errno));
+        return false;
+    }
+    int len = sizeof(buf);
+    if (write(fd, buf, len) != len)
+    {
+        applog(LOG_ERR, "write file [%s] failed:%s", filename, strerror(errno));
+        close(fd);
+        return false;
+    }
+    close(fd);
+    return true;
+}
+
+
 static void clover10_detect(bool hotplug)
 {
 	bool found = false;
@@ -489,11 +518,11 @@ static void clover10_detect(bool hotplug)
 		return;
 
 	crcInit();
-
+	
 	for (i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
-
+		
 		if (!gpio_init_output(chain->gpio_reset, true, false))//default assert reset
 		{
 			applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->gpio_reset, chain->name, strerror(errno));
@@ -502,11 +531,12 @@ static void clover10_detect(bool hotplug)
 
         if (chain->spimutex && chain->gpio_cs)
         {
-                if (!gpio_init_output(chain->gpio_cs, true, false))//default assert reset
+                if (!gpio_init_output(chain->gpio_cs, true, false))
                 {
                         applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->gpio_cs, chain->name, strerror(errno));
                         continue;
                 }
+                gpio_set(chain->gpio_cs, false);
         }
 /*
 		if (!gpio_init_output(chain->gpio_power, false, false))
@@ -528,7 +558,7 @@ static void clover10_detect(bool hotplug)
 		}
 */
 		//first set spi to default lowest speed to config chips
-		chain->spicfg.speed = CLOVER10_SPI_DEFAULT_SPEED;
+		chain->spicfg.speed = opt_clover_chain_speed/2;
 		if (!(chain->spi_ctx = spi_init(&chain->spicfg)))
 		{
 			applog(LOG_ERR, "SPI %d.%d init failed:%s", chain->spicfg.bus, chain->spicfg.cs_line,  strerror(errno));
@@ -557,17 +587,18 @@ static void clover10_detect(bool hotplug)
 			clover_chip_t *chip = &chips[j];
 			chip->id = j + 1;
 			chip->device_diff = opt_clover_device_diff;
-			chip->device_freq = (int)(opt_clover_device_freq * chain->freq_fine_rates[j]);
+			//chip->device_freq = (int)(opt_clover_device_freq * chain->freq_fine_rates[j]);
+			chip->device_freq = opt_clover_device_freq;
 			chip->chain = chain;
 			chip->flush = true;
 			sprintf(chip->name, "C10-%d.%d", i, chip->id);
 		}
 
-		applog(LOG_INFO, "Setting chain %d speed to %d", i, opt_clover_chain_speed);
+		applog(LOG_WARNING, "Setting chain %d speed to %d", i, opt_clover_chain_speed);
 
 		applog(LOG_WARNING, "closing all cores...");
         uint64_t mask = 0;
-        for (int i = 0;i<CLOVER10_CORES_PER_CHIP;i++)
+/*        for (int i = 0;i<CLOVER10_CORES_PER_CHIP       *0    ;i++)
         {
                 mask <<=1;
 				mask |= 1;
@@ -575,49 +606,53 @@ static void clover10_detect(bool hotplug)
                 {
                         clover_chip_t *chip = &chips[j];
 
-                        if (!write_register(chip, 0x9, mask & 0xffffffff)||
-                                !write_register(chip, 0xa, (uint32_t)((mask >> 32 )&0xffffffff)))
+                        if (!write_register(chip, 0x9, mask & 0xffffffff))
                         {
                                 applog(LOG_WARNING, "chip %s set coresfailed, ignored", chip->name);
                                 continue;
                         }
+			if (!write_register(chip, 0xa, (uint32_t)((mask >> 32 )&0xffffffff)))
+			{
+                                applog(LOG_WARNING, "chip %s set coresfailed, ignored", chip->name);
+                                continue;
+			}
                 }
         }
 		applog(LOG_WARNING, "all cores closed");
-		cgsleep_ms(10000);
-
+		cgsleep_ms(600);
+*/
 		for (j=0;j<chain->chip_count;j++)
 		{	
 			clover_chip_t *chip = &chips[j];
 			applog(LOG_INFO, "setting up chip %s", chip->name);
 
-			if (!set_speed(&chips[j], opt_clover_chain_speed))
+/*			if (!set_speed(&chips[j], opt_clover_chain_speed))
 			{
 				applog(LOG_WARNING, "chip %s set speed failed, ignored", chip->name);
 				continue;
-			}
+			}*/
 			if (!set_pll(chip, chip->device_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
-				continue;
+				exit(0);
 			}
 
 			if (!write_register(chip, 0, 0x8|0x1))
 			{
 				applog(LOG_WARNING, "chip %s soft reset failed, ignored", chip->name);
-				continue;
+				exit(0);
 			}
 
 			if (!set_difficulty(chip, chip->device_diff))
 			{
 				applog(LOG_WARNING, "chip %s set difficulty failed, ignored", chip->name);
-				continue;
+				exit(0);
 			}
 
 			if (!write_register(chip, 0xd, opt_clover_ntime_offset))
 			{
 				applog(LOG_WARNING, "chip %s set ntime offset failed, ignored", chip->name);
-				continue;
+				exit(0);
 			}
 
 			chip->enabled = true;
@@ -631,16 +666,18 @@ static void clover10_detect(bool hotplug)
 			add_cgpu(cgpu);
 			found = true;
 
-			cgsleep_ms(5);
+			cgsleep_ms(100);
+			applog(LOG_ERR, "setup %d", j);
 		}
 		
 		int delay = 50;
 		applog(LOG_WARNING, "boosting power, opening %d dual-cores with interval of %d ms...", CLOVER10_CORES_PER_CHIP, delay);
 		mask = 0;
-		mask = ~mask;
+		setvid(128);
 		for (int i = 0;i<CLOVER10_CORES_PER_CHIP;i++)
 		{
-			mask <<=1 ;
+			mask <<= 1 ;
+			mask |= 1;
 			for (j=0;j<chain->chip_count;j++)
 			{
 				clover_chip_t *chip = &chips[j];
@@ -655,8 +692,12 @@ static void clover10_detect(bool hotplug)
 				}
 				cgsleep_ms(delay);
 			}
+			applog(LOG_WARNING, "core %d", i);
 		}
-		cgsleep_ms(200);
+		cgsleep_ms(2000);
+		int newvid = 200;
+		applog(LOG_WARNING, "setting vid %d", newvid);
+		setvid(newvid);
 /*		for (j=0;j<chain->chip_count;j++)
 		{
 			clover_chip_t *chip = &chips[j];
@@ -668,6 +709,7 @@ static void clover10_detect(bool hotplug)
 			}
 		}*/
 		//at last, set spi speed to specified speed
+/*
 		if (opt_clover_spi_speed != chain->spicfg.speed)
 		{
 			spi_exit(chain->spi_ctx);
@@ -679,6 +721,7 @@ static void clover10_detect(bool hotplug)
 				continue;
 			}
 		}
+*/
 	}
 	return;
 }
