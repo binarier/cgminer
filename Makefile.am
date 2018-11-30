@@ -152,8 +152,9 @@ if HAS_CLOVER10
 cgminer_SOURCES += driver-clover10.c driver-clover10.h
 cgminer_SOURCES += clover-crc.c clover-crc.h
 #cgminer_SOURCES += libclover.c libclover.h
-cgminer_SOURCES += spi-context.c spi-context.h
-
+#cgminer_SOURCES += spi-context.c spi-context.h
+cgminer_LDADD += -L../clover-driver/build -lclover
+cgminer_CPPFLAGS += -I../clover-driver/src/libclover
 endif
 
 if HAS_COINTERRA
