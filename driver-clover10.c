@@ -184,7 +184,7 @@ static void clover10_detect(bool hotplug)
 			chain->chip_count = opt_clover_chips_per_chain;
 
 		clover_chip_t *chips = calloc(chain->chip_count, sizeof(clover_chip_t));
-
+		chain->chips = chips;
 		for (j=chain->chip_count-1; j>=0; j--)
 		{
 			clover_chip_t *chip = &chips[j];
