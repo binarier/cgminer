@@ -375,7 +375,6 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 				//uint32_t *work_ntime = (uint32_t *)(work->data + 4);
 				set_work_ntime(sw, result.ntime);
 				if (!submit_nonce(thr, sw, result.nonce)) {
-					dumpwork(sw, result.nonce);
 					applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x-%04x",
 					chip->name,
 					result.midstate0,
@@ -383,6 +382,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 					result.nonce,
 					result.ntime,
 					micro_job_id);
+					dumpwork(sw, result.nonce);
 				}
 				else
 				{
@@ -420,14 +420,14 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 			struct work *work = get_queued(cgpu);
 
 			if (!work)
-				return false;
+				continue;
 			if (((work->midstate[0] == work->midstate1[0])&&(work->midstate[1] == work->midstate1[1]))||
 				find_work(chip, work->midstate[0], work->midstate[1], NULL)||
 				find_work(chip, work->midstate1[0], work->midstate1[1], NULL))
 			{
 				applog(LOG_WARNING, "Duplicated work m0 && m1, discarding.");
 				work_completed(cgpu, work);
-				return false;
+				continue;
 			}
 
 			if (chip->works[chip->next_work_index])
