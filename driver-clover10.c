@@ -20,10 +20,9 @@
 #include "util.h"
 #include "sha2.h"
 
-#include "clover-crc.h"
 #include "driver-clover10.h"
 
-#include "driver.h"
+#include "clover-driver.h"
 
 pthread_mutex_t spi0mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t spi1mutex = PTHREAD_MUTEX_INITIALIZER;
