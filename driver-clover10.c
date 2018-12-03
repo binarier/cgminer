@@ -324,15 +324,15 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 	if (cgpu->shutdown)
 		return 0;
 
-	uint8_t chip_id;
-	for (chip_id=0;chip_id<chain->chip_count;chip_id++)
+	uint8_t j;
+	for (j=0; j<chain->chip_count; j++)
 	{
-		clover_chip_t *chip = &chain->chips[chip_id];
+		clover_chip_t *chip = &chain->chips[j];
 
 		if (!chip->enabled)
 			continue;
 
-		if (!clover_update_fifo_status(chain->spi_fd, chip_id, &chip->rxfifo, &chip->txfifo))
+		if (!clover_update_fifo_status(chain->spi_fd, chip->id, &chip->rxfifo, &chip->txfifo))
 		{
 			applog(LOG_ERR, "update status for chip %s failed", chip->name);
 			return 0;
@@ -409,10 +409,10 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 		return true;
 	}
 
-	uint8_t chip_id;
-	for (chip_id=0;chip_id<chain->chip_count;chip_id++)
+	uint8_t j;
+	for (j=0;j<chain->chip_count;j++)
 	{
-		clover_chip_t *chip = &chain->chips[chip_id];
+		clover_chip_t *chip = &chain->chips[j];
 
 		if (!chip->enabled)
 			continue;
@@ -438,7 +438,7 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 			chip->works[chip->next_work_index] = work;
 			chip->next_work_index = (chip->next_work_index + 1) % CLOVER10_PENDING_WORKS;
 
-			if (!clover_send_work(chain->spi_fd, chip_id, work->midstate, work->data + 64, chip->flush))
+			if (!clover_send_work(chain->spi_fd, chip->id, work->midstate, work->data + 64, chip->flush))
 			{
 				applog(LOG_ERR, "write work to chip %s failed", chip->name);
 			}
