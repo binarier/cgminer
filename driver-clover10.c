@@ -93,12 +93,17 @@ static bool setvid(uint8_t id)
     return true;
 }
 
-static void _log(int prio, const char *fmt, ...)
-{
-	va_list args;
-	va_start(args, fmt);
-	applog(prio, fmt, args);
-	va_end(args);
+static void _log(int prio, const char *fmt, ...) {
+	if (opt_debug || prio != LOG_DEBUG) {
+		if (use_syslog || opt_log_output || prio <= opt_log_level) {
+			char tmp42[LOGBUFSIZ];
+			va_list args;
+			va_start(args, fmt);
+			vsnprintf(tmp42, sizeof(tmp42), fmt, args);
+			va_end(args);
+			_applog(prio, tmp42, false);
+		}
+	}
 }
 
 static void dumpwork(struct work *work, uint32_t nonce)
