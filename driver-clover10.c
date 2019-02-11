@@ -48,21 +48,6 @@ clover_chain_t clover10_chains[] = {
 				.spi_cs = 0,
 				.spimutex = &spi0mutex,
 		},
-/*		{
-				.name = "1",
-				.chip_count = 1,
-				.gpio_reset = 74,//PC10 2*32 + 10
-				.gpio_cs = 68,//PC4
-				.spicfg = {
-						.bus = 0,
-						.cs_line = 0,
-						.bits = 8,
-						.mode = SPI_MODE_3,
-				},
-				.spimutex = &spi0mutex,
-				.freq_fine_rates = {1, 1, 1, 1, 1, 1, 1, 1, 1},
-		}
-*/
 };
 
 static bool setvid(uint8_t id)
@@ -105,7 +90,7 @@ static void _log(int prio, const char *fmt, ...) {
 	}
 }
 
-static void dumpwork(struct work *work, uint32_t nonce)
+static void dumpwork(struct work *work, uint32_t nonce, uint8_t subid)
 {
 	if (opt_clover_dump_work)
 	{
@@ -115,7 +100,7 @@ static void dumpwork(struct work *work, uint32_t nonce)
 
 		char *send = bin2hex(data, sizeof(data));
 		char *hash = bin2hex(work->hash, sizeof(work->hash));
-		applog(LOG_WARNING, "WorkDump - data[%s] nonce[%08x] hash[%s] diff[%d]", send, nonce, hash, (int)share_diff(work));
+		applog(LOG_WARNING, "WorkDump - subid[%d] data[%s] nonce[%08x] hash[%s] diff[%d]", subid, send, nonce, hash, (int)share_diff(work));
 		free(hash);
 		free(send);
 	}
@@ -282,38 +267,11 @@ static void clover10_detect(bool hotplug)
 	return;
 }
 
-static struct work *find_work(clover_chip_t *chip, uint8_t m0, uint8_t m1, uint16_t *micro_job_id)
-{
-	int i;
-	for (i=0;i<CLOVER10_PENDING_WORKS;i++)
-	{
-		struct work *work = chip->works[i];
-		if (!work)
-			continue;
-		if (micro_job_id)
-			*micro_job_id = 0;
-		if (m0 == work->midstate[0] && m1 == work->midstate[1])
-			return work;
-		if (micro_job_id)
-			*micro_job_id = 2;
-		if (m0 == work->midstate1[0] && m1 == work->midstate1[1])
-			return work;
-/*
-		*micro_job_id = 4;
-		if (m0 == work->midstate2[0] && m1 == work->midstate2[1])
-			return work;
-		*micro_job_id = 8;
-		if (m0 == work->midstate3[0] && m1 == work->midstate3[1])
-			return work;
-*/
-	}
-	return NULL;
-}
-
 static int64_t clover10_scanwork(struct thr_info *thr)
 {
 	struct cgpu_info *cgpu = thr->cgpu;
 	clover_chain_t *chain = cgpu->device_data;
+	static uint8_t subid_table[] = {0, 2, 4, 8};
 	int32_t nonces = 0;
 	int64_t hashes = 0;
 	applog(LOG_INFO, "Clover10 %s running scanwork", chain->name);
@@ -341,7 +299,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 
 		for (i=0; i<chip->txfifo; i++)
 		{
-			clover_result_t result;
+			clover_proto_result_t result;
 			if (!clover_read_nonce(chain->spi_fd, chip->id, &result))
 			{
 				applog(LOG_ERR, "read nonce from chip %s failed", chip->name);
@@ -353,44 +311,39 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 				applog(LOG_WARNING, "nonce duplicated[%08x]", result.nonce);
 				continue;
 			}
+			if (result.jobid >= CLOVER10_PENDING_WORKS)
+			{
+				applog(LOG_ERR, "jobid invalid [%08x]", result.jobid);
+				continue;
+			}
+			if (result.subid >= CLOVER10_VMASK_NUM)
+			{
+				applog(LOG_ERR, "subid invalid [%08x]", result.subid);
+				continue;
+			}
 
 			int j;
-			struct work *work = NULL;
-			uint16_t micro_job_id;
-			work = find_work(chip, result.midstate0, result.midstate1, &micro_job_id);
+			struct work *work = chip->works[result.jobid];
 			if (!work)
-			{
-				applog(LOG_ERR, "nonce not found from chip %s , %02x-%02x-%08x-%08x",
+				continue;
+			work->micro_job_id = subid_table[result.subid];
+			memcpy(work->data, &(work->pool->vmask_001[work->micro_job_id]), 4);
+			set_work_ntime(work, result.ntime);
+			if (!submit_nonce(thr, work, result.nonce)) {
+				dumpwork(work, result.nonce, result.subid);
+				applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
 				chip->name,
-				result.midstate0,
-				result.midstate1,
+				result.jobid,
+				result.subid,
 				result.nonce,
 				result.ntime);
 			}
 			else
 			{
-				struct work *sw = copy_work(work);
-				sw->micro_job_id = micro_job_id;
-				memcpy(sw->data, &(work->pool->vmask_001[micro_job_id]), 4);
-				//uint32_t *work_ntime = (uint32_t *)(work->data + 4);
-				set_work_ntime(sw, result.ntime);
-				if (!submit_nonce(thr, sw, result.nonce)) {
-					applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x-%04x",
-					chip->name,
-					result.midstate0,
-					result.midstate1,
-					result.nonce,
-					result.ntime,
-					micro_job_id);
-					dumpwork(sw, result.nonce);
-				}
-				else
-				{
-					applog(LOG_WARNING, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.midstate0, result.midstate1, result.nonce, result.ntime, (int)share_diff(sw), sw->job_id);
-					nonces++;
-				}
-				free_work(sw);
+				applog(LOG_WARNING, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.jobid, result.subid, result.nonce, result.ntime, (int)share_diff(work), work->job_id);
+				nonces++;
 			}
+
 		}
 		hashes += ((int64_t)nonces << 32) * chip->device_diff;
 	}
@@ -421,23 +374,16 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 
 			if (!work)
 				continue;
-			if (((work->midstate[0] == work->midstate1[0])&&(work->midstate[1] == work->midstate1[1]))||
-				find_work(chip, work->midstate[0], work->midstate[1], NULL)||
-				find_work(chip, work->midstate1[0], work->midstate1[1], NULL))
-			{
-				applog(LOG_WARNING, "Duplicated work m0 && m1, discarding.");
-				work_completed(cgpu, work);
-				continue;
-			}
 
 			if (chip->works[chip->next_work_index])
 			{
 				work_completed(cgpu, chip->works[chip->next_work_index]);
 			}
 			chip->works[chip->next_work_index] = work;
+			work->work_index = chip->next_work_index;
 			chip->next_work_index = (chip->next_work_index + 1) % CLOVER10_PENDING_WORKS;
 
-			if (!clover_send_work(chain->spi_fd, chip->id, work->midstate, work->data + 64, chip->flush))
+			if (!clover_send_work(chain->spi_fd, chip->id, work->midstates, work->data, work->work_index, chip->flush))
 			{
 				applog(LOG_ERR, "write work to chip %s failed", chip->name);
 			}
@@ -462,7 +408,6 @@ static void clover10_flush_work(struct cgpu_info *cgpu)
 		applog(LOG_WARNING, "mark flush the queue");
 
 		chip->flush = true;	//标记清空队列
-		chip->rxfifo = 0;	//直接清空队列计数，触发send work
 	}
 }
 

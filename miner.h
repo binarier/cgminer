@@ -1404,10 +1404,11 @@ struct pool {
 
 struct work {
 	unsigned char	data[128];
-	unsigned char	midstate[32];
-	unsigned char   midstate1[32];
-	unsigned char   midstate2[32];
-	unsigned char   midstate3[32];
+	union
+	{
+		unsigned char	midstate[32];
+		unsigned char	midstates[4][32];
+	};
 	unsigned char	target[32];
 	unsigned char	hash[32];
 
@@ -1470,10 +1471,8 @@ struct work {
 	struct timeval	tv_work_found;
 	char		getwork_mode;
 
-#ifdef USE_CLOVER10a
-	unsigned char	midstate2[32];
-	uint64_t nonce22;
-	unsigned char merkle_root2[32];
+#ifdef USE_CLOVER10
+	uint8_t work_index;
 #endif
 };
 

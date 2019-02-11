@@ -353,6 +353,14 @@ if test "x$clover10" = xyes; then
 fi
 AM_CONDITIONAL([HAS_CLOVER10], [test x$clover10 = xyes])
 
+CLOVER_DRIVER="no"
+AC_ARG_WITH([clover-driver],
+	[AC_HELP_STRING([--with-clover-driver=path],[custom clover driver path])],
+	[CLOVER_DRIVER=$withval]
+	)
+AC_SUBST(CLOVER_DRIVER)
+AM_CONDITIONAL([HAS_CLOVER_DRIVER], [test x$CLOVER_DRIVER != xno])
+
 cointerra="no"
 
 AC_ARG_ENABLE([cointerra],
