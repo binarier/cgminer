@@ -2455,22 +2455,22 @@ static void calc_midstate(struct pool *pool, struct work *work)
 		flip64(data32, work->data);
 		sha256_init(&ctx);
 		sha256_update(&ctx, data, 64);
-		cg_memcpy(work->midstate[1], ctx.h, 32);
-		endian_flip32(work->midstate[1], work->midstate[1]);
+		cg_memcpy(work->midstates[1], ctx.h, 32);
+		endian_flip32(work->midstates[1], work->midstates[1]);
 
 		memcpy(work->data, &(pool->vmask_001[4]), 4);
 		flip64(data32, work->data);
 		sha256_init(&ctx);
 		sha256_update(&ctx, data, 64);
-		cg_memcpy(work->midstate[2], ctx.h, 32);
-		endian_flip32(work->midstate[2], work->midstate[2]);
+		cg_memcpy(work->midstates[2], ctx.h, 32);
+		endian_flip32(work->midstates[2], work->midstates[2]);
 
 		memcpy(work->data, &(pool->vmask_001[8]), 4);
 		flip64(data32, work->data);
 		sha256_init(&ctx);
 		sha256_update(&ctx, data, 64);
-		cg_memcpy(work->midstate[3], ctx.h, 32);
-		endian_flip32(work->midstate[3], work->midstate[3]);
+		cg_memcpy(work->midstates[3], ctx.h, 32);
+		endian_flip32(work->midstates[3], work->midstates[3]);
 
 		memcpy(work->data, &(pool->vmask_001[0]), 4);
 	}
