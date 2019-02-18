@@ -361,6 +361,16 @@ AC_ARG_WITH([clover-driver],
 AC_SUBST(CLOVER_DRIVER)
 AM_CONDITIONAL([HAS_CLOVER_DRIVER], [test x$CLOVER_DRIVER != xno])
 
+CLOVER_FPGA="no"
+AC_ARG_ENABLE([clover-fpga],
+	[AC_HELP_STRING([--enable-clover-fpga],[use clover FPGA])],
+	[cloverfpga=$enableval]
+	)
+if test "x$cloverfpga" = xyes; then
+	AC_DEFINE([USE_CLOVER_FPGA], [1], [Defined to 1 if Clover FPGA is used])
+fi
+
+
 cointerra="no"
 
 AC_ARG_ENABLE([cointerra],

@@ -24,9 +24,6 @@
 
 #include "clover-driver.h"
 
-pthread_mutex_t spi0mutex = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t spi1mutex = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t spi2mutex = PTHREAD_MUTEX_INITIALIZER;
 int opt_clover_spi_speed = CLOVER10_SPI_DEFAULT_SPEED;
 int opt_clover_chain_speed = CLOVER10_SPI_DEFAULT_SPEED;
 bool  opt_clover_fake_pow = false;
@@ -37,45 +34,49 @@ int opt_clover_chips_per_chain = 63;
 int opt_clover_device_diff = 2;
 int opt_clover_pool_interval_ms = 100;
 int opt_clover_device_freq = 100;
+int opt_clover_chip_voltage = 350;
 bool opt_clover_dump_work = true;
-clover_chain_t clover10_chains[] = {
-		{
-				.name = "0",
-				.chip_count = 0,
-				.gpio_reset = 75,//PC11 2*32 + 11
-				.gpio_cs = 70,//PC6
-				.spi_bus = 0,
-				.spi_cs = 0,
-				.spimutex = &spi0mutex,
-		},
+int opt_clover_voltage_levels = 35;
+int opt_clover_level_voltage_mv = 350;
+int opt_clover_level_voltage_start_mv = 380;
+int opt_clover_power_timeout_s = 20;
+int opt_clover_core_powerup_delay_ms = 10;
+bool opt_clover_dummy_power = false;
+float opt_clover_fan_kp = 3;
+float opt_clover_fan_ki = 0.1;
+float opt_clover_fan_kd = 0.1;
+float opt_clover_fan_min = 30;
+float opt_clover_target_temp = 70;
+int opt_clover_fan_control_interval_ms = 200;
+
+pthread_t fan_control_thread;
+static clover_fan_control_t clover10_fans[] = {
+		//PL
+		{.pwm_gpio = 352 + 0 * 32 + 10},
+		{.pwm_gpio = 352 + 0 * 32 + 11},
+		{.pwm_gpio = 352 + 0 * 32 + 12},
 };
 
-static bool setvid(uint8_t id)
-{
-	uint8_t buf[5];	
-    buf[0] = 0xaa;
-    buf[1] = 0x2;
-    buf[2] = 0x1;
-    buf[3] = id;
-    buf[4] = (~(buf[1]+buf[2]+buf[3]))+1;
-
-	char *filename = "/dev/ttyS3";
-    int fd = open(filename, O_WRONLY|O_SYNC);
-    if (fd == -1)
-    {
-        applog(LOG_ERR, "file [%s] open failed:%s", filename, strerror(errno));
-        return false;
-    }
-    int len = sizeof(buf);
-    if (write(fd, buf, len) != len)
-    {
-        applog(LOG_ERR, "write file [%s] failed:%s", filename, strerror(errno));
-        close(fd);
-        return false;
-    }
-    close(fd);
-    return true;
-}
+// hardware layout
+// gpio / 1000 for gpiochip n
+#ifndef USE_CLOVER_FPGA
+static clover_chain_t clover10_chains[] = {
+									//PG?                       PE?
+		{.name = "0",  .gpio_reset = 32 * 6 + 0, .gpio_plug = 32 * 4 + 1,       .spi_cs = 0, .i2c_bus = 1, .power_channel = 0, .led = "hash_led0", .fan = &clover10_fans[0]},
+		{.name = "1",  .gpio_reset = 32 * 6 + 1, .gpio_plug = 32 * 4 + 3,       .spi_cs = 1, .i2c_bus = 1, .power_channel = 1, .led = "hash_led1", .fan = &clover10_fans[0]},
+		{.name = "2",  .gpio_reset = 32 * 6 + 2, .gpio_plug = 32 * 4 + 5,       .spi_cs = 2, .i2c_bus = 1, .power_channel = 2, .led = "hash_led2", .fan = &clover10_fans[0]},
+		{.name = "3",  .gpio_reset = 32 * 6 + 3, .gpio_plug = 32 * 4 + 7,       .spi_cs = 3, .i2c_bus = 2, .power_channel = 0, .led = "hash_led3", .fan = &clover10_fans[1]},
+		{.name = "4",  .gpio_reset = 32 * 6 + 4, .gpio_plug = 32 * 4 + 9,       .spi_cs = 4, .i2c_bus = 2, .power_channel = 1, .led = "hash_led4", .fan = &clover10_fans[1]},
+		{.name = "5",  .gpio_reset = 32 * 6 + 5, .gpio_plug = 32 * 4 + 11,      .spi_cs = 5, .i2c_bus = 2, .power_channel = 2, .led = "hash_led5", .fan = &clover10_fans[1]},
+		{.name = "6",  .gpio_reset = 32 * 6 + 6, .gpio_plug = 32 * 4 + 15,      .spi_cs = 6, .i2c_bus = 3, .power_channel = 0, .led = "hash_led6", .fan = &clover10_fans[2]},
+		{.name = "7",  .gpio_reset = 32 * 6 + 7, .gpio_plug = 32 * 4 + 17,      .spi_cs = 7, .i2c_bus = 3, .power_channel = 1, .led = "hash_led7", .fan = &clover10_fans[2]},
+		{.name = "8",  .gpio_reset = 32 * 6 + 8, .gpio_plug = 32 * 0 + 3 + 352, .spi_cs = 8, .i2c_bus = 3, .power_channel = 2, .led = "hash_led8", .fan = &clover10_fans[2]},	//PL3
+};
+#else
+clover_chain_t clover10_chains[] = {
+		{.name = "0", .chip_count = 1, .gpio_reset = 32 * 6 + 0, .spi_cs = 3, .voltage_levels = 1, .level_voltage_mv = 350},
+};
+#endif
 
 static void _log(int prio, const char *fmt, ...) {
 	if (opt_debug || prio != LOG_DEBUG) {
@@ -88,6 +89,18 @@ static void _log(int prio, const char *fmt, ...) {
 			_applog(prio, tmp42, false);
 		}
 	}
+}
+
+static void panic(char *message)
+{
+	applog("[panic] %s:%s", message, strerror(errno));
+	for (int i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
+	{
+		clover_chain_t *chain = &clover10_chains[i];
+		if (chain->power)
+			chain->power->enable(chain->power,false);
+	}
+	exit(-1);
 }
 
 static void dumpwork(struct work *work, uint32_t nonce, uint8_t subid)
@@ -106,6 +119,79 @@ static void dumpwork(struct work *work, uint32_t nonce, uint8_t subid)
 	}
 }
 
+static bool soft_pwm_init(int gpio)
+{
+	char buf[200], val[100];
+	sprintf(buf, "/sys/class/soft_pwm/pwm-%d", gpio);
+	if (access(buf, F_OK))
+	{
+		//export soft pwm
+		sprintf(buf, "%d", gpio);
+		if (!echofile("/sys/class/soft_pwm/export", buf))
+			return false;
+		usleep(100 * 1000);
+	}
+	sprintf(buf, "/sys/class/soft_pwm/pwm-%d/period_ns", gpio);
+	sprintf(val, "%d", CLOVER10_FAN_CONTROL_PERIOD_NS);
+	if (!echofile(buf, val))
+		return false;
+	sprintf(buf, "/sys/class/soft_pwm/pwm-%d/duty_cycle_ns", gpio);
+	if (!echofile(buf, "0"))
+		return false;
+	return true;
+}
+
+static bool soft_pwm_set(int gpio, int duty_cycle_ns)
+{
+	char buf[200], val[100];
+	sprintf(buf, "/sys/class/soft_pwm/pwm-%d/duty_cycle_ns", gpio);
+	sprintf(val, "%d", duty_cycle_ns);
+	if (!echofile(buf, val))
+		return false;
+	return true;
+}
+
+void *fanctrl(void *argv)
+{
+    float last_tmp = 0;
+    int last_pwm = 0;
+    clover_fan_control_t *fan = argv;
+    while(42)
+    {
+    	if (fan->enabled)
+    	{
+			//TODO get temp;
+    		float tmp = 0;
+			fan->pid.myInput = tmp;
+			PID_Compute(&fan->pid);
+			int pwm = (int)fan->pid.myOutput;
+			int duty_cycle_ns = fan->pid.myOutput / 100 * CLOVER10_FAN_CONTROL_PERIOD_NS;
+
+			if (!soft_pwm_set(fan->pwm_gpio, duty_cycle_ns))
+				applog(LOG_WARNING, "[fan-%d] set fan pwm failed:%s", fan->id, strerror(errno));
+
+			if (tmp != last_tmp || pwm != last_pwm)
+			{
+				applog(LOG_WARNING, "[fan-%d]: %s tmp:%.2f, pwm:%d%%", fan->id, tmp > 95 ?"OVERHEAT":"",  tmp, pwm);
+				last_tmp = tmp;
+				last_pwm = pwm;
+			}
+    	}
+        cgsleep_ms(fan->pid.SampleTime);
+    }
+
+    return NULL;
+}
+
+static void clover10_sensors_n_control(void *v)
+{
+	clover_chain_t *chain = (clover_chain_t *)v;
+	while(42)
+	{
+
+	}
+}
+
 static void clover10_detect(bool hotplug)
 {
 	bool found = false;
@@ -116,25 +202,44 @@ static void clover10_detect(bool hotplug)
 	clover_driver_init(0);
 	crlog = _log;
 	
+	//init fan control
+	applog(LOG_WARNING, "fanctrl:started with target temperature %d, min speed %d%%,  (Kp, Ki, Kd) = (%.2f, %.2f, %.2f)", opt_clover_target_temp, opt_clover_fan_min, opt_clover_fan_kp, opt_clover_fan_ki, opt_clover_fan_kd);
+	for (i = 0; i<sizeof(clover10_fans) / sizeof(clover10_fans[0]); i++)
+	{
+		clover_fan_control_t *fan = &clover10_fans[i];
+		fan->id = i;
+		if (!soft_pwm_init(fan->pwm_gpio))
+		{
+			applog(LOG_ERR, "fan control %d init failed, exited.", i);
+			return;
+		}
+
+	    PID_init(&fan->pid, opt_clover_fan_kp, opt_clover_fan_ki, opt_clover_fan_kd, PID_Direction_Reverse);
+	    PID_SetMode(&fan->pid, PID_Mode_Manual);
+	    PID_SetOutputLimits(&fan->pid, opt_clover_fan_min, 100);
+	    PID_SetSampleTime(&fan->pid, opt_clover_fan_control_interval_ms);
+	    fan->pid.mySetpoint = opt_clover_target_temp;
+	    fan->pid.myOutput = 0;
+
+		if (!pthread_create(&fan_control_thread, NULL, fanctrl, fan))
+		{
+			applog(LOG_ERR, "failed to init fan control thread %d:%s", i, strerror(errno));
+			return;
+		}
+	}
+
+	applog(LOG_INFO, "Initializing Chains");
+
 	for (i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
 		
-		if (!gpio_init_output(chain->gpio_reset, true, false))//default assert reset
+		if (!gpio_init_output(chain->gpio_reset, true, true))//default assert reset
 		{
 			applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->gpio_reset, chain->name, strerror(errno));
 			continue;
 		}
 
-        if (chain->spimutex && chain->gpio_cs)
-        {
-                if (!gpio_init_output(chain->gpio_cs, true, false))
-                {
-                        applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->gpio_cs, chain->name, strerror(errno));
-                        continue;
-                }
-                gpio_set(chain->gpio_cs, false);
-        }
 
 		if (chain->gpio_plug && !gpio_init_input(chain->gpio_plug))
 		{
@@ -156,9 +261,6 @@ static void clover10_detect(bool hotplug)
 			continue;
 		}
 
-		//hard reset
-		if (!gpio_set(chain->gpio_reset, true))
-			continue;
 		cgsleep_ms(300);
 		//deassert reset
 		if (!gpio_set(chain->gpio_reset, false))
@@ -179,6 +281,32 @@ static void clover10_detect(bool hotplug)
 			sprintf(chip->name, "C10-%d.%d", i, chip->id);
 		}
 
+		if (opt_clover_dummy_power)
+			chain->power = power_init_dummy();
+		else
+			chain->power = power_init_g1173hi(chain->i2c_bus, chain->power_channel);
+		if (!chain->power)
+		{
+			applog(LOG_ERR, "power init failed chain %s :%s", chain->name, strerror(errno));
+			continue;
+		}
+
+		if (!chain->voltage_levels)
+			chain->voltage_levels = opt_clover_voltage_levels;
+		if (!chain->level_voltage_mv)
+			chain->level_voltage_mv = opt_clover_level_voltage_mv;
+
+		// >>>>>>> end of setup <<<<<<<<<
+
+		applog(LOG_WARNING, "Powering on chain %s", chain->name);
+		if (!chain->power->set_voltage(chain->power, opt_clover_level_voltage_start_mv * chain->voltage_levels) ||
+			!chain->power->set_timeout(chain->power, opt_clover_power_timeout_s) ||
+			!chain->power->enable(chain->power, true))
+		{
+			applog(LOG_ERR, "power up failed of chain %s :%s", chain->name, strerror(errno));
+			continue;
+		}
+
 		applog(LOG_WARNING, "Setting chain %d speed to %d", i, opt_clover_chain_speed);
 
 		bool chain_failed = false;
@@ -186,14 +314,14 @@ static void clover10_detect(bool hotplug)
 		{	
 			clover_chip_t *chip = &chips[j];
 			applog(LOG_INFO, "setting up chip %s", chip->name);
-
+#ifndef USE_CLOVER_FPGA
 			if (!clover_set_pll(chain->spi_fd, chip->id, chip->device_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				chain_failed = true;
 				break;
 			}
-
+#endif
 			if (!clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_SYSTEM, CLOVER_MASK_SYSTEM_SOFT_RESET | CLOVER_MASK_SYSTEM_PLL_OUTPUT))
 			{
 				applog(LOG_WARNING, "chip %s soft reset failed, ignored", chip->name);
@@ -223,37 +351,11 @@ static void clover10_detect(bool hotplug)
 		{
 			applog(LOG_ERR, "chain %s failed, skipped", chain->name);
 			gpio_set(chain->gpio_reset, true);
+			chain->power->enable(chain->power, false);
 			continue;
 		}
 
-		int delay = 10;
-		applog(LOG_WARNING, "boosting power, opening %d dual-cores with interval of %d ms...", CLOVER10_CORES_PER_CHIP, delay);
-		uint64_t mask = 0;
-		setvid(128);
-		for (int i = 0;i<CLOVER10_CORES_PER_CHIP;i++)
-		{
-			mask <<= 1 ;
-			mask |= 1;
-			for (j=0;j<chain->chip_count;j++)
-			{
-				clover_chip_t *chip = &chips[j];
-				if (!chip->enabled)
-					continue;
-				
-				if (!clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, mask & 0xffffffff)||
-					!clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, (uint32_t)((mask >> 32 )&0xffffffff)))
-				{
-					applog(LOG_WARNING, "chip %s set coresfailed, ignored", chip->name);
-					continue;
-				}
-				cgsleep_ms(delay);
-			}
-			applog(LOG_WARNING, "core %d", i);
-		}
-		cgsleep_ms(2000);
-		int newvid = 200;
-		applog(LOG_WARNING, "setting vid %d", newvid);
-		setvid(newvid);
+		chain->fan->enabled = true;
 
 		//create cgpu for the chip
 		struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
@@ -264,7 +366,45 @@ static void clover10_detect(bool hotplug)
 		add_cgpu(cgpu);
 		found = true;
 	}
+
 	return;
+}
+
+bool clover10_thread_init(struct thr_info *thr)
+{
+	struct cgpu_info *cgpu = thr->cgpu;
+	clover_chain_t *chain = cgpu->device_data;
+
+	applog(LOG_WARNING, "[%s]boosting power, opening %d quad-cores with interval of %d ms...", chain->name, CLOVER_CORES_PER_CHIP, opt_clover_core_powerup_delay_ms);
+	uint64_t mask = 0;
+	for (int i = 0;i<CLOVER_CORES_PER_CHIP;i++)
+	{
+		mask <<= 1 ;
+		mask |= 1;
+		for (int j=0;j<chain->chip_count;j++)
+		{
+			clover_chip_t *chip = &chain->chips[j];
+			if (!chip->enabled)
+				continue;
+
+			if (!clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, mask & 0xffffffff)||
+				!clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, (uint32_t)((mask >> 32 )&0xffffffff)))
+			{
+				applog(LOG_WARNING, "[%s.%s] set coresfailed, ignored",chain->name, chip->name);
+				continue;
+			}
+			cgsleep_ms(opt_clover_core_powerup_delay_ms);
+		}
+		applog(LOG_WARNING, "[%s] core %d started", chain->name, i);
+	}
+	cgsleep_ms(2000);
+
+	if (!chain->power->set_voltage(chain->power, chain->level_voltage_mv * chain->voltage_levels))
+	{
+		applog(LOG_ERR, "[%s] set voltage failed :%s", chain->name, strerror(errno));
+		return false;
+	}
+	return true;
 }
 
 static int64_t clover10_scanwork(struct thr_info *thr)
@@ -429,6 +569,7 @@ static void clover_thread_shutdown(struct thr_info *thr)
     	clover_chain_t *chain = thr->cgpu->device_data;
         applog(LOG_WARNING, "chain %s: power down", chain->name);
 		gpio_set(chain->gpio_reset, true);
+		chain->power->enable(chain->power, false);
     }
 }
 
@@ -437,7 +578,7 @@ struct device_drv clover10_drv = {
 	.dname = "Clover10",
 	.name = "Clover10",
 	.drv_detect = clover10_detect,
-
+	.thread_init = clover10_thread_init,
 	.hash_work = hash_queued_work,
 	.scanwork = clover10_scanwork,
 	.queue_full = clover10_queue_full,

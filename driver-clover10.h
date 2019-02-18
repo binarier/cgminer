@@ -1,13 +1,25 @@
 #ifndef CLOVER10_H
 #define CLOVER10_H
 
-#define CLOVER10_CORES_PER_CHIP 63
+#include "clover-driver.h"
+#include "PID_v1.h"
+
 #define CLOVER10_PENDING_WORKS 40
 #define CLOVER10_MAX_CHIPS 63
 #define CLOVER10_VMASK_NUM 4
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
 
 #define CLOVER10_WORK_QUEUE_LENGTH 10
+
+#define CLOVER10_FAN_CONTROL_PERIOD_NS 100000
+typedef struct _clover_fan_control_t
+{
+	int id;
+	bool enabled;
+	int pwm_gpio;
+
+	PidType pid;
+} clover_fan_control_t;
 
 typedef struct
 {
@@ -25,9 +37,6 @@ typedef struct
 
 	struct work *works[CLOVER10_PENDING_WORKS];
 
-	uint32_t core_errors[CLOVER10_CORES_PER_CHIP];
-	uint32_t core_results[CLOVER10_CORES_PER_CHIP];
-
 	struct timeval last_nonce_time;
 
 	//用来标记清空队列
@@ -38,19 +47,32 @@ typedef struct
 typedef struct _clover_chain
 {
 	char *name;
-	pthread_mutex_t *spimutex;
 	int spi_bus;
 	int spi_cs;
 	int spi_speed;
 	int gpio_reset;
 	int gpio_plug;
-	int gpio_cs;    //使用普通gpio当做cs
-
+	char *led;
+	int i2c_bus;
+	int power_channel;
+	clover_fan_control_t *fan;
 
 	int chip_count;
+	int voltage_levels;
+	int level_voltage_mv;
 	clover_chip_t *chips;
 
+	//running
 	int spi_fd;
+	power_control_t *power;
+	double current_voltage;
+	pthread_t sensors_n_control_thread;
+
+	//sensors and control
+	int target_voltage_mv;
+	int current_voltage_mv;
+	int target_temp;
+	int current_temp;
 } clover_chain_t;
 
 extern int opt_clover_spi_speed;
@@ -63,4 +85,5 @@ extern int opt_clover_pool_interval_ms;
 extern int opt_clover_device_freq;
 extern bool opt_clover_dump_work;
 extern int opt_clover_chains;
+extern bool opt_clover_dummy_power;
 #endif
