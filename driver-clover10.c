@@ -93,7 +93,7 @@ static void _log(int prio, const char *fmt, ...) {
 
 static void panic(char *message)
 {
-	applog("[panic] %s:%s", message, strerror(errno));
+	applog(LOG_ERR, "[panic] %s:%s", message, strerror(errno));
 	for (int i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
