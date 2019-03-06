@@ -42,6 +42,12 @@ typedef struct
 	//用来标记清空队列
 	bool flush;
 
+	float voltage;
+	float temp;
+	int temp_offset;
+
+	int core_results[CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR];
+	char core_status[CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR + 1];
 } clover_chip_t;
 
 typedef struct _clover_chain
@@ -65,14 +71,13 @@ typedef struct _clover_chain
 	//running
 	int spi_fd;
 	power_control_t *power;
-	double current_voltage;
 	pthread_t sensors_n_control_thread;
 
 	//sensors and control
-	int target_voltage_mv;
-	int current_voltage_mv;
-	int target_temp;
-	int current_temp;
+	float target_voltage;
+	float target_temp;
+	float current_voltage;
+	float current_temp;
 } clover_chain_t;
 
 extern int opt_clover_spi_speed;
@@ -86,4 +91,5 @@ extern int opt_clover_device_freq;
 extern bool opt_clover_dump_work;
 extern int opt_clover_chains;
 extern bool opt_clover_dummy_power;
+extern char *opt_clover_status;
 #endif

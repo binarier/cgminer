@@ -1744,6 +1744,9 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITHOUT_ARG("--clover-dummy-power",
 				opt_set_bool, &opt_clover_dummy_power,
 				"use dummy power control"),
+		OPT_WITH_ARG("--clover-status",
+				 opt_set_charp, NULL, &opt_clover_status,
+				 "Status output file name"),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",
