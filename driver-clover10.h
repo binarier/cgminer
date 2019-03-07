@@ -72,6 +72,7 @@ typedef struct _clover_chain
 	int spi_fd;
 	power_control_t *power;
 	pthread_t sensors_n_control_thread;
+	uint8_t last_sendwork_chip;	//for round-robin
 
 	//sensors and control
 	float target_voltage;

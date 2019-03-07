@@ -40,7 +40,7 @@ int opt_clover_voltage_levels = 35;
 int opt_clover_level_voltage_mv = 350;
 int opt_clover_level_voltage_start_mv = 380;
 int opt_clover_power_timeout_s = 20;
-int opt_clover_core_powerup_delay_ms = 10;
+int opt_clover_core_powerup_delay_ms = 5;
 bool opt_clover_dummy_power = false;
 float opt_clover_fan_kp = 3;
 float opt_clover_fan_ki = 0.1;
@@ -49,6 +49,7 @@ float opt_clover_fan_min = 30;
 float opt_clover_target_temp = 70;
 int opt_clover_fan_control_interval_ms = 200;
 char *opt_clover_status = NULL;
+int opt_clover_baseline_temp = 25;
 
 pthread_t status_thread;
 pthread_t fan_control_thread;
@@ -81,7 +82,7 @@ float freq_offsets[] = {
 #ifndef USE_CLOVER_FPGA
 static clover_chain_t clover10_chains[] = {
 									//PG?                       PE?
-		{.name = "t",  .gpio_reset = 914, .gpio_plug = 920, .spi_bus = 1,       .spi_cs = 0, .i2c_bus = 1, .power_channel = 0, .led = "hash_led0", .fan = &clover10_fans[0]},
+		{.name = "t",  .gpio_reset = 956, .gpio_plug = 957, .spi_bus = 1,       .spi_cs = 0, .i2c_bus = 1, .power_channel = 0, .led = "hash_led0", .fan = &clover10_fans[0]},
 //		{.name = "0",  .gpio_reset = 32 * 6 + 0, .gpio_plug = 32 * 4 + 1,       .spi_cs = 0, .i2c_bus = 1, .power_channel = 0, .led = "hash_led0", .fan = &clover10_fans[0]},
 //		{.name = "1",  .gpio_reset = 32 * 6 + 1, .gpio_plug = 32 * 4 + 3,       .spi_cs = 1, .i2c_bus = 1, .power_channel = 1, .led = "hash_led1", .fan = &clover10_fans[0]},
 //		{.name = "2",  .gpio_reset = 32 * 6 + 2, .gpio_plug = 32 * 4 + 5,       .spi_cs = 2, .i2c_bus = 1, .power_channel = 2, .led = "hash_led2", .fan = &clover10_fans[0]},
@@ -185,12 +186,12 @@ void *status_report(void *argv)
 		}
 		else
 		{
-			fprintf(fp, "chip id\tvoltage\ttemp\toffset\n");
+			fprintf(fp, "chip id\tFIFO  \tvoltage\ttemp\toffset\n");
 			for (int i=0;i<chain->chip_count;i++)
 			{
 				clover_chip_t *chip = chain->chips + i;
 
-				fprintf(fp, "chip %d\t%.0f\t%.0f\t%d\t%s\n", chip->id, chip->voltage * 1000, chip->temp, chip->temp_offset, chip->core_status);
+				fprintf(fp, "chip %d\tR%-2dT%-2d\t%.0f\t%.0f\t%d\t%s\n", chip->id, chip->rxfifo, chip->txfifo, chip->voltage * 1000, chip->temp, chip->temp_offset, chip->core_status);
 			}
 
 			fprintf(fp, "\n");
@@ -410,6 +411,17 @@ static void clover10_detect(bool hotplug)
 				break;
 			}
 
+			float temp;
+			if (!clover_get_temp(chain->spi_fd, chip->id, &temp, opt_clover_baseline_temp, 4))
+			{
+				applog(LOG_WARNING, "calibration of temp sensor failed");
+			}
+			else
+			{
+				chip->temp_offset = temp;
+				applog(LOG_WARNING, "set temp offset to %d after calibration of %d", opt_clover_baseline_temp);
+			}
+
 			chip->enabled = true;
 			applog(LOG_ERR, "setup %d", j);
 		}
@@ -481,11 +493,61 @@ bool clover10_thread_init(struct thr_info *thr)
 	return true;
 }
 
+bool cp(int spi_fd, uint8_t chip, int freq_mhz)
+{
+	int s,m,p,freq;
+	uint64_t fvco;
+	freq = freq_mhz * 1000000;
+	p = 8;
+	for (s=6;s>=0;s--)
+	{
+		fvco = (uint64_t)freq * (1 << s);
+		if (fvco <= 1200000000)
+			break;
+	}
+	m = fvco / (24000000 / p);
+
+	uint32_t n;
+	uint32_t reg = 0;
+	reg |= (m & 0x3ff) << 4;
+	reg |= (s & 0x7) << 16;
+	reg |= (p & 0x3f) << 20;
+	reg |= 0x3 << 28;
+
+	if (!clover_write_register(spi_fd, chip, CLOVER_REG_PLL, reg))
+	{
+		return false;
+	}
+
+	if (!clover_read_register(spi_fd, chip, CLOVER_REG_SYSTEM, &n))
+	{
+		return false;
+	}
+
+	for (int i=0;i<10;i++)
+	{
+		usleep(10 * 1000);
+		if (!clover_read_register(spi_fd, chip, CLOVER_REG_PLL, &n))
+		{
+			crlog(LOG_WARNING, "[%s]chip %d poll pll failed, ignored", "1", chip);
+			return false;
+		}
+		if (n & CLOVER_MASK_PLL_LOCKED)
+		{
+			crlog(LOG_WARNING, "[%s]chip %d pll %d locked", "1", chip, freq_mhz);
+			return true;	//locked
+		}
+	}
+	crlog(LOG_WARNING, "[%s]chip %d PLL failed to be locked", "1", chip);
+	return false;
+}
+
 static int64_t clover10_scanwork(struct thr_info *thr)
 {
 	struct cgpu_info *cgpu = thr->cgpu;
 	clover_chain_t *chain = cgpu->device_data;
 	static uint8_t subid_table[] = {0, 2, 4, 8};
+	static bool f = false;
 	int64_t hashes = 0;
 	applog(LOG_INFO, "Clover10 %s running scanwork", chain->name);
 
@@ -494,6 +556,12 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 	if (cgpu->shutdown)
 		return 0;
 
+//	if (!f && access("/tmp/abc", F_OK) == 0)
+//	{
+//		cp(chain->spi_fd, 1, 380);
+//		f = true;
+//	}
+//
 	uint8_t j;
 	for (j=0; j<chain->chip_count; j++)
 	{
@@ -598,37 +666,43 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 		return true;
 	}
 
-	uint8_t j;
-	for (j=0;j<chain->chip_count;j++)
+	while (42)
 	{
-		clover_chip_t *chip = &chain->chips[j];
-
-		if (!chip->enabled)
-			continue;
-		if (chip->rxfifo < opt_clover_rx_fifo_length)
+		//find min rx queue chip
+		clover_chip_t *target = NULL;
+		for (int i=0;i<chain->chip_count;i++)
 		{
-			struct work *work = get_queued(cgpu);
-
-			if (!work)
+			clover_chip_t *chip = &chain->chips[i];
+			if (!chip->enabled)
 				continue;
-
-			if (chip->works[chip->next_work_index])
-			{
-				work_completed(cgpu, chip->works[chip->next_work_index]);
-			}
-			chip->works[chip->next_work_index] = work;
-			work->work_index = chip->next_work_index;
-			chip->next_work_index = (chip->next_work_index + 1) % CLOVER10_PENDING_WORKS;
-
-			if (!clover_send_work(chain->spi_fd, chip->id, work->midstates, work->data, work->work_index, chip->flush))
-			{
-				applog(LOG_ERR, "write work to chip %s failed", chip->name);
-			}
-			chip->flush = false;
-			chip->rxfifo++;
+			if (chip->rxfifo < opt_clover_rx_fifo_length && (!target || chip->rxfifo < target->rxfifo))
+				target = chip;
 		}
+
+		if (!target)
+			break;	//no chip anymore, full
+
+		struct work *work = get_queued(cgpu);
+
+		if (!work)
+			return false;	//try later
+
+		//send work for target
+		if (target->works[target->next_work_index])
+		{
+			work_completed(cgpu, target->works[target->next_work_index]);
+		}
+		target->works[target->next_work_index] = work;
+		work->work_index = target->next_work_index;
+		target->next_work_index = (target->next_work_index + 1) % CLOVER10_PENDING_WORKS;
+
+		if (!clover_send_work(chain->spi_fd, target->id, work->midstates, work->data, work->work_index, target->flush))
+		{
+			applog(LOG_ERR, "write work to chip %s failed", target->name);
+		}
+		target->flush = false;
+		target->rxfifo++;
 	}
-	//always return true to prevent getting stuck of the flow
 	return true;
 }
 
