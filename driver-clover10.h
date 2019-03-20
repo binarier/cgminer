@@ -73,6 +73,9 @@ typedef struct _clover_chain
 	power_control_t *power;
 	pthread_t sensors_n_control_thread;
 	uint8_t last_sendwork_chip;	//for round-robin
+	PidType voltage_pid;
+	pthread_mutex_t voltage_running_mutex;
+	pthread_t voltage_thread;
 
 	//sensors and control
 	float target_voltage;
@@ -93,4 +96,11 @@ extern bool opt_clover_dump_work;
 extern int opt_clover_chains;
 extern bool opt_clover_dummy_power;
 extern char *opt_clover_status;
+extern int opt_voltage_sample_interval_us;
+extern int opt_clover_core_powerup_delay_ms;
+extern int opt_clover_level_voltage_mv;
+extern float opt_clover_voltage_p;
+extern float opt_clover_voltage_i;
+extern float opt_clover_voltage_d;
+extern int opt_clover_voltage_sample_interval_us;
 #endif
