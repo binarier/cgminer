@@ -150,6 +150,7 @@ endif
 
 if HAS_CLOVER10
 cgminer_SOURCES += driver-clover10.c driver-clover10.h PID_v1.c PID_v1.h
+cgminer_CPPFLAGS += -g
 
 if HAS_CLOVER_DRIVER
 cgminer_LDADD += -L$(CLOVER_DRIVER)/build

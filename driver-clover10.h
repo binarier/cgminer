@@ -12,13 +12,22 @@
 #define CLOVER10_WORK_QUEUE_LENGTH 10
 
 #define CLOVER10_FAN_CONTROL_PERIOD_NS 100000
+struct _clover_chain_t;
+typedef struct _clover_chain clover_chain_t;
+
 typedef struct _clover_fan_control_t
 {
 	int id;
-	bool enabled;
 	int pwm_gpio;
 
+	clover_chain_t *chains[10];
+	int chains_count;
+
+	pthread_t thread;
+
 	PidType pid;
+
+	bool reversed_polarity;
 } clover_fan_control_t;
 
 typedef struct
@@ -50,7 +59,7 @@ typedef struct
 	char core_status[CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR + 1];
 } clover_chip_t;
 
-typedef struct _clover_chain
+struct _clover_chain
 {
 	char *name;
 	int spi_bus;
@@ -82,7 +91,7 @@ typedef struct _clover_chain
 	float target_temp;
 	float current_voltage;
 	float current_temp;
-} clover_chain_t;
+};
 
 extern int opt_clover_spi_speed;
 extern int opt_clover_chain_speed;
@@ -99,6 +108,7 @@ extern char *opt_clover_status;
 extern int opt_voltage_sample_interval_us;
 extern int opt_clover_core_powerup_delay_ms;
 extern int opt_clover_level_voltage_mv;
+extern int opt_clover_level_voltage_start_mv;
 extern float opt_clover_voltage_p;
 extern float opt_clover_voltage_i;
 extern float opt_clover_voltage_d;
