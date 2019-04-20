@@ -1747,6 +1747,12 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-startup-voltage",
 					opt_set_uintval, opt_show_intval, &opt_clover_level_voltage_start_mv,
 					 "Set startup chip voltage in mV"),
+		OPT_WITH_ARG("--clover-target-temp",
+					opt_set_floatval, opt_show_floatval, &opt_clover_target_temp,
+					 "Set target average chip temperature"),
+		OPT_WITH_ARG("--clover-freq-bias",
+					opt_set_floatval, opt_show_floatval, &opt_clover_freq_bias,
+					 "Set frequency bias"),
 		OPT_WITH_ARG("--clover-voltage-p",
 					opt_set_floatval, opt_show_floatval, &opt_clover_voltage_p,
 					 "Set voltage p"),
@@ -1768,6 +1774,9 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-status",
 				 opt_set_charp, NULL, &opt_clover_status,
 				 "Status output file name"),
+		OPT_WITHOUT_ARG("--clover-update-eeprom",
+				opt_set_bool, &opt_clover_update_eeprom,
+				"force update eeprom, make sure board is in stable temperature status"),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",

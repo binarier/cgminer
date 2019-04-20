@@ -5,13 +5,17 @@
 #include "PID_v1.h"
 
 #define CLOVER10_PENDING_WORKS 40
-#define CLOVER10_MAX_CHIPS 63
+#define CLOVER10_CHAIN_CHIPS 105
 #define CLOVER10_VMASK_NUM 4
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
 
 #define CLOVER10_WORK_QUEUE_LENGTH 10
-
 #define CLOVER10_FAN_CONTROL_PERIOD_NS 100000
+
+#define CLOVER10_EEPROM_MAGIC 0x42
+
+#define CLOVER10_DEFAULT_TEMP_OFFSET 262
+
 struct _clover_chain_t;
 typedef struct _clover_chain clover_chain_t;
 
@@ -57,6 +61,8 @@ typedef struct
 
 	int core_results[CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR];
 	char core_status[CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR + 1];
+	int yield_nonces;
+
 } clover_chip_t;
 
 struct _clover_chain
@@ -68,6 +74,8 @@ struct _clover_chain
 	int gpio_reset;
 	int gpio_plug;
 	char *led;
+	int eeprom_addr;
+	int board_temp_addr;
 	int i2c_bus;
 	int power_channel;
 	clover_fan_control_t *fan;
@@ -76,6 +84,7 @@ struct _clover_chain
 	int voltage_levels;
 	int level_voltage_mv;
 	clover_chip_t *chips;
+	bool enabled;
 
 	//running
 	int spi_fd;
@@ -92,6 +101,15 @@ struct _clover_chain
 	float current_voltage;
 	float current_temp;
 };
+
+typedef struct
+{
+	uint8_t magic;
+	uint8_t version;
+	uint8_t temp_offsets[CLOVER10_CHAIN_CHIPS];
+	uint8_t reserved[256 - 2 - CLOVER10_CHAIN_CHIPS - 1];
+	uint8_t crc8;
+}clover_eeprom_t;
 
 extern int opt_clover_spi_speed;
 extern int opt_clover_chain_speed;
@@ -113,4 +131,7 @@ extern float opt_clover_voltage_p;
 extern float opt_clover_voltage_i;
 extern float opt_clover_voltage_d;
 extern int opt_clover_voltage_sample_interval_us;
+extern float opt_clover_freq_bias;
+extern float opt_clover_target_temp;
+extern bool opt_clover_update_eeprom;
 #endif
