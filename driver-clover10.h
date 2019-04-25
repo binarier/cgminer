@@ -32,6 +32,8 @@ typedef struct _clover_fan_control_t
 	PidType pid;
 
 	bool reversed_polarity;
+
+	bool exit;
 } clover_fan_control_t;
 
 typedef struct
@@ -96,10 +98,8 @@ struct _clover_chain
 	pthread_t voltage_thread;
 
 	//sensors and control
-	float target_voltage;
-	float target_temp;
-	float current_voltage;
-	float current_temp;
+	float avg_voltage;
+	float avg_temp;
 };
 
 typedef struct
