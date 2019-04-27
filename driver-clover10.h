@@ -16,6 +16,9 @@
 
 #define CLOVER10_DEFAULT_TEMP_OFFSET 262
 
+#define CLOVER10_CHIP_TUNING_NONCES 30
+#define CLOVER10_CHAIN_TUNING_NONCES 1000
+
 struct _clover_chain_t;
 typedef struct _clover_chain clover_chain_t;
 
@@ -65,6 +68,12 @@ typedef struct
 	char core_status[CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR + 1];
 	int yield_nonces;
 
+	//tuning
+	int disabled_core_count;
+	struct timeval tuning_nonces[CLOVER10_CHIP_TUNING_NONCES];
+	int tuning_nonce_head;
+	int tuning_nonce_length;
+	float tuning_diff1_yield;
 } clover_chip_t;
 
 struct _clover_chain
@@ -84,6 +93,7 @@ struct _clover_chain
 
 	int chip_count;
 	int voltage_levels;
+	int level_chips;
 	int level_voltage_mv;
 	clover_chip_t *chips;
 	bool enabled;
@@ -96,10 +106,19 @@ struct _clover_chain
 	PidType voltage_pid;
 	pthread_mutex_t voltage_running_mutex;
 	pthread_t voltage_thread;
+	pthread_t tuning_core_thread;
+	float level_voltages[100];
 
 	//sensors and control
 	float avg_voltage;
 	float avg_temp;
+
+	//tuning
+	int tuning_disabling_count;	//quad-core count
+	struct timeval tuning_nonces[CLOVER10_CHAIN_TUNING_NONCES];
+	int tuning_nonce_head;
+	int tuning_nonce_length;
+	float tuning_diff1_yield;
 };
 
 typedef struct
@@ -115,7 +134,8 @@ extern int opt_clover_spi_speed;
 extern int opt_clover_chain_speed;
 extern bool  opt_clover_fake_pow;
 extern int opt_clover_ntime_offset;
-extern int opt_clover_chips_per_chain;
+extern int opt_clover_level_chips;
+extern int opt_clover_voltage_levels;
 extern int opt_clover_device_diff;
 extern int opt_clover_pool_interval_ms;
 extern int opt_clover_device_freq;
