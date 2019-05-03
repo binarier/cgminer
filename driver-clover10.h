@@ -1,5 +1,6 @@
 #ifndef CLOVER10_H
 #define CLOVER10_H
+#include <sys/types.h>
 
 #include "clover-driver.h"
 #include "PID_v1.h"
@@ -10,14 +11,14 @@
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
 
 #define CLOVER10_WORK_QUEUE_LENGTH 10
-#define CLOVER10_FAN_CONTROL_PERIOD_NS 100000
+#define CLOVER10_FAN_CONTROL_PERIOD_NS 1000000
 
 #define CLOVER10_EEPROM_MAGIC 0x42
 
 #define CLOVER10_DEFAULT_TEMP_OFFSET 262
 
 #define CLOVER10_CHIP_TUNING_NONCES 30
-#define CLOVER10_CHAIN_TUNING_NONCES 1000
+#define CLOVER10_CHAIN_TUNING_NONCES 8000
 
 struct _clover_chain_t;
 typedef struct _clover_chain clover_chain_t;
@@ -72,7 +73,7 @@ typedef struct
 	int disabled_core_count;
 	struct timeval tuning_nonces[CLOVER10_CHIP_TUNING_NONCES];
 	int tuning_nonce_head;
-	int tuning_nonce_length;
+	uint32_t tuning_nonce_length;
 	float tuning_diff1_yield;
 } clover_chip_t;
 
@@ -107,18 +108,20 @@ struct _clover_chain
 	pthread_mutex_t voltage_running_mutex;
 	pthread_t voltage_thread;
 	pthread_t tuning_core_thread;
+	pthread_t tuning_global_thread;
 	float level_voltages[100];
+	float level_bias[100];	//level voltage bias for tuning
 
 	//sensors and control
-	float avg_voltage;
+	float avg_voltage_mv;
 	float avg_temp;
 
 	//tuning
 	int tuning_disabling_count;	//quad-core count
 	struct timeval tuning_nonces[CLOVER10_CHAIN_TUNING_NONCES];
 	int tuning_nonce_head;
-	int tuning_nonce_length;
-	float tuning_diff1_yield;
+	uint32_t tuning_nonce_length;
+	double tuning_diff1_yield;
 };
 
 typedef struct
@@ -130,6 +133,15 @@ typedef struct
 	uint8_t crc8;
 }clover_eeprom_t;
 
+//board utils
+bool clover_read_board_temp(clover_chain_t *chain, float *temp);
+bool clover_eeprom_read(clover_chain_t *chain, clover_eeprom_t *eeprom);
+bool clover_eeprom_write(clover_chain_t *chain, clover_eeprom_t *eeprom);
+bool clover_fan_percent(clover_fan_control_t *fan, float percent);
+bool clover_soft_pwm_init(int gpio);
+bool clover_soft_pwm_set(int gpio, int duty_cycle_ns);
+
+//option variables
 extern int opt_clover_spi_speed;
 extern int opt_clover_chain_speed;
 extern bool  opt_clover_fake_pow;
@@ -154,4 +166,7 @@ extern int opt_clover_voltage_sample_interval_us;
 extern float opt_clover_freq_bias;
 extern float opt_clover_target_temp;
 extern bool opt_clover_update_eeprom;
+extern bool opt_clover_no_global_tuning;
+extern unsigned int opt_clover_closing_core;
+extern float opt_clover_closing_voltage_bias;
 #endif

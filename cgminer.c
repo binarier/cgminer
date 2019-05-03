@@ -1780,6 +1780,16 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITHOUT_ARG("--clover-update-eeprom",
 				opt_set_bool, &opt_clover_update_eeprom,
 				"force update eeprom, make sure board is in stable temperature status"),
+		OPT_WITHOUT_ARG("--clover-no-global-tuning",
+				opt_set_bool, &opt_clover_no_global_tuning,
+				"disable global tuning, which tunes chip voltage & count of closing core"),
+		OPT_WITH_ARG("--clover-closing-core",
+				opt_set_uintval, opt_show_uintval, &opt_clover_closing_core,
+				"set number of closing core per chain for voltage tuning"),
+		OPT_WITH_ARG("--clover-closing-voltage-bias",
+				opt_set_floatval, opt_show_floatval, &opt_clover_closing_voltage_bias,
+				"set factor of voltage bias duration closing core tuning"),
+
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",
