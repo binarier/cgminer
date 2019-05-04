@@ -782,6 +782,7 @@ static void clover10_detect(bool hotplug)
 			cgpu->name = chain->name;
 			cgpu->threads = 1;
 			cgpu->device_data = chain;
+            cgpu->chainNum = i + 1;
 			add_cgpu(cgpu);
 		}
 	}
@@ -1128,6 +1129,14 @@ static void clover_zero_stats(struct cgpu_info *cgpu)
 	}
 }
 
+static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
+{
+    struct api_data *root = NULL;
+    clover_chain_t *chain = (clover_chain_t *)cgpu->device_data;
+
+    return root;
+}
+
 struct device_drv clover10_drv = {
 	.drv_id = DRIVER_clover10,
 	.dname = "Clover10",
@@ -1141,6 +1150,6 @@ struct device_drv clover10_drv = {
 	.get_statline_before = clover10_get_statline_before,
 	.min_diff = 1,
 	.thread_shutdown = clover_thread_shutdown,
-	.zero_stats = clover_zero_stats
-
+	.zero_stats = clover_zero_stats,
+    .get_api_stats = clover_api_stats
 };
