@@ -60,6 +60,8 @@ float opt_clover_even_level_adc_bias_mv = 1.2;
 bool opt_clover_no_global_tuning = false;
 unsigned int opt_clover_closing_core = 150;
 float opt_clover_closing_voltage_bias = 0.5;
+uint32_t opt_clover_device_mask = 0xffffffff;
+float opt_clover_tuning_factor = 0.985;
 
 pthread_t status_thread;
 pthread_t fan_control_thread;
@@ -78,12 +80,12 @@ static clover_chain_t clover10_chains[] = {
 		{.name = "0",  .gpio_reset = 32 * 6 + 0, .gpio_plug = 32 * 4 + 1,		.spi_bus = 1,	.spi_cs = 0, .i2c_bus = 1, .power_channel = 2, .led = "hash_led0", .fan = &clover10_fans[0], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
 		{.name = "1",  .gpio_reset = 32 * 6 + 1, .gpio_plug = 32 * 4 + 3,       .spi_bus = 1,	.spi_cs = 1, .i2c_bus = 1, .power_channel = 1, .led = "hash_led1", .fan = &clover10_fans[0], .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
 		{.name = "2",  .gpio_reset = 32 * 6 + 2, .gpio_plug = 32 * 4 + 5,		.spi_bus = 1,	.spi_cs = 2, .i2c_bus = 1, .power_channel = 0, .led = "hash_led2", .fan = &clover10_fans[0], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
-//		{.name = "3",  .gpio_reset = 32 * 6 + 3, .gpio_plug = 32 * 4 + 7,       .spi_bus = 1,	.spi_cs = 3, .i2c_bus = 2, .power_channel = 0, .led = "hash_led3", .fan = &clover10_fans[1]},
-//		{.name = "4",  .gpio_reset = 32 * 6 + 4, .gpio_plug = 32 * 4 + 9,       .spi_bus = 1,	.spi_cs = 4, .i2c_bus = 2, .power_channel = 1, .led = "hash_led4", .fan = &clover10_fans[1]},
-//		{.name = "5",  .gpio_reset = 32 * 6 + 5, .gpio_plug = 32 * 4 + 11,      .spi_bus = 1,	.spi_cs = 5, .i2c_bus = 2, .power_channel = 2, .led = "hash_led5", .fan = &clover10_fans[1]},
-//		{.name = "6",  .gpio_reset = 32 * 6 + 6, .gpio_plug = 32 * 4 + 15,      .spi_bus = 1,	.spi_cs = 6, .i2c_bus = 3, .power_channel = 0, .led = "hash_led6", .fan = &clover10_fans[2]},
-//		{.name = "7",  .gpio_reset = 32 * 6 + 7, .gpio_plug = 32 * 4 + 17,      .spi_bus = 1,	.spi_cs = 7, .i2c_bus = 3, .power_channel = 1, .led = "hash_led7", .fan = &clover10_fans[2]},
-//		{.name = "8",  .gpio_reset = 32 * 6 + 8, .gpio_plug = 32 * 0 + 3 + 352, .spi_bus = 1,	.spi_cs = 8, .i2c_bus = 3, .power_channel = 2, .led = "hash_led8", .fan = &clover10_fans[2]},	//PL3
+		{.name = "3",  .gpio_reset = 32 * 6 + 3, .gpio_plug = 32 * 4 + 7,       .spi_bus = 1,	.spi_cs = 3, .i2c_bus = 2, .power_channel = 0, .led = "hash_led3", .fan = &clover10_fans[1], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
+		{.name = "4",  .gpio_reset = 32 * 6 + 4, .gpio_plug = 32 * 4 + 9,       .spi_bus = 1,	.spi_cs = 4, .i2c_bus = 2, .power_channel = 1, .led = "hash_led4", .fan = &clover10_fans[1], .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
+		{.name = "5",  .gpio_reset = 32 * 6 + 5, .gpio_plug = 32 * 4 + 11,      .spi_bus = 1,	.spi_cs = 5, .i2c_bus = 2, .power_channel = 2, .led = "hash_led5", .fan = &clover10_fans[1], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
+		{.name = "6",  .gpio_reset = 32 * 6 + 6, .gpio_plug = 32 * 4 + 15,      .spi_bus = 1,	.spi_cs = 6, .i2c_bus = 3, .power_channel = 0, .led = "hash_led6", .fan = &clover10_fans[2], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
+		{.name = "7",  .gpio_reset = 32 * 6 + 7, .gpio_plug = 32 * 4 + 17,      .spi_bus = 1,	.spi_cs = 7, .i2c_bus = 3, .power_channel = 1, .led = "hash_led7", .fan = &clover10_fans[2], .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
+		{.name = "8",  .gpio_reset = 32 * 6 + 8, .gpio_plug = 32 * 0 + 3 + 352, .spi_bus = 1,	.spi_cs = 8, .i2c_bus = 3, .power_channel = 2, .led = "hash_led8", .fan = &clover10_fans[2], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},	//PL3
 };
 
 
@@ -215,7 +217,7 @@ static void *global_tuning(void *v)
     PID_SetOutputLimits(&pid, -20, 5);
     PID_SetMode(&pid, PID_Mode_Automatic);	//use default output until set to automatic
     PID_SetSampleTime(&pid, sample_time);
-    pid.mySetpoint = 0.995;
+    pid.mySetpoint = opt_clover_tuning_factor;
 	while(chain->enabled)
 	{
 		cgsleep_ms(sample_time);
@@ -548,6 +550,12 @@ static void clover10_detect(bool hotplug)
 		clover_chain_t *chain = &clover10_chains[i];
 		float board_temp = 0;
 		
+		if ((opt_clover_device_mask & (1<<i)) == 0)
+		{
+			applog(LOG_WARNING, "chain %s by passed by device mask 0x%08x", chain->name, opt_clover_device_mask);
+			continue;
+		}
+
 		if (!gpio_init_output(chain->gpio_reset, true, true))//default assert reset
 		{
 			applog(LOG_ERR, "GPIO %d of chain %s init failed:%s", chain->gpio_reset, chain->name, strerror(errno));

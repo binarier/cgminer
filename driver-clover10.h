@@ -169,4 +169,6 @@ extern bool opt_clover_update_eeprom;
 extern bool opt_clover_no_global_tuning;
 extern unsigned int opt_clover_closing_core;
 extern float opt_clover_closing_voltage_bias;
+extern uint32_t opt_clover_device_mask;
+extern float opt_clover_tuning_factor;
 #endif

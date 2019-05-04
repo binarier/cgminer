@@ -1789,7 +1789,12 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-closing-voltage-bias",
 				opt_set_floatval, opt_show_floatval, &opt_clover_closing_voltage_bias,
 				"set factor of voltage bias duration closing core tuning"),
-
+		OPT_WITH_ARG("--clover-device-mask",
+				opt_set_uintval, opt_show_uintval, &opt_clover_device_mask,
+				"set enabling device mask, LSB means device 0"),
+		OPT_WITH_ARG("--clover-tuning-factor",
+				opt_set_floatval, opt_show_floatval, &opt_clover_tuning_factor,
+					 "global tuning factor (only without --clover-no-global-tuning"),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",
