@@ -3281,6 +3281,51 @@ static int itemstats(struct io_data *io_data, int i, char *id, struct cgminer_st
 	root = api_add_timeval(root, "Max", &(stats->getwork_wait_max), false);
 	root = api_add_timeval(root, "Min", &(stats->getwork_wait_min), false);
 
+#ifdef USE_CLOVER10
+    if (cgpu) {
+        char *enabled;
+        char *status;
+        double dev_runtime;
+
+        dev_runtime = cgpu_runtime(cgpu);
+
+        if (cgpu->deven != DEV_DISABLED)
+            enabled = (char *)YES;
+        else
+            enabled = (char *)NO;
+
+        status = (char *)status2str(cgpu->status);
+    
+        root = api_add_int(root, "Chain ID", &cgpu->chainNum, false);
+        root = api_add_string(root, "Name", cgpu->drv->name, false);
+        root = api_add_string(root, "Enabled", enabled, false);
+        root = api_add_string(root, "Status", status, false);
+        double mhs = cgpu->total_mhashes / dev_runtime;
+        root = api_add_mhs(root, "MHS av", &mhs, false);
+        char mhsname[27];
+        sprintf(mhsname, "MHS %ds", opt_log_interval);
+        root = api_add_mhs(root, mhsname, &(cgpu->rolling), false);
+        root = api_add_mhs(root, "MHS 1m", &cgpu->rolling1, false);
+        root = api_add_mhs(root, "MHS 5m", &cgpu->rolling5, false);
+        root = api_add_mhs(root, "MHS 15m", &cgpu->rolling15, false);
+        root = api_add_int(root, "Accepted", &(cgpu->accepted), false);
+        root = api_add_int(root, "Rejected", &(cgpu->rejected), false);
+        root = api_add_int(root, "Hardware Errors", &(cgpu->hw_errors), false);
+        root = api_add_int64(root, "Diff1 Work", &(cgpu->diff1), false);
+        root = api_add_diff(root, "Difficulty Accepted", &(cgpu->diff_accepted), false);
+        root = api_add_diff(root, "Difficulty Rejected", &(cgpu->diff_rejected), false);
+        root = api_add_diff(root, "Last Share Difficulty", &(cgpu->last_share_diff), false);
+        root = api_add_time(root, "Last Valid Work", &(cgpu->last_device_valid_work), false);
+        double hwp = (cgpu->hw_errors + cgpu->diff1) ?
+                (double)(cgpu->hw_errors) / (double)(cgpu->hw_errors + cgpu->diff1) : 0;
+        root = api_add_percent(root, "Device Hardware%", &hwp, false);
+        double rejp = cgpu->diff1 ?
+                (double)(cgpu->diff_rejected) / (double)(cgpu->diff1) : 0;
+        root = api_add_percent(root, "Device Rejected%", &rejp, false);
+        root = api_add_elapsed(root, "Device Elapsed", &(dev_runtime), false);
+    }
+#endif /* USE_CLOVER10 */
+
 	if (pool_stats) {
 		root = api_add_uint32(root, "Pool Calls", &(pool_stats->getwork_calls), false);
 		root = api_add_uint32(root, "Pool Attempts", &(pool_stats->getwork_attempts), false);

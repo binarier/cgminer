@@ -510,11 +510,13 @@ struct cgpu_info {
 	bool new_work;
 
 	double temp;
+#if defined(USE_CLOVER10) || defined(USE_DRAGONMINT_T1)
+    int chainNum;
+#endif
 #ifdef USE_DRAGONMINT_T1
 	double temp_max;
 	double temp_min;
 	int fan_duty;
-	int chainNum;
 	double mhs_av;
 #endif
 	int cutofftemp;
