@@ -3297,6 +3297,7 @@ static int itemstats(struct io_data *io_data, int i, char *id, struct cgminer_st
         status = (char *)status2str(cgpu->status);
     
         root = api_add_int(root, "Chain ID", &cgpu->chainNum, false);
+        root = api_add_string(root, "Name", cgpu->drv->name, false);
         root = api_add_string(root, "Enabled", enabled, false);
         root = api_add_string(root, "Status", status, false);
         double mhs = cgpu->total_mhashes / dev_runtime;

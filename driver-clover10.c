@@ -1134,26 +1134,20 @@ static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
     struct api_data *root = NULL;
     clover_chain_t *chain = (clover_chain_t *)cgpu->device_data;
     char *enabled;
-    double avg_temp, avg_voltage_mv, voltage;
-    int fan_duty;
 
     if (chain->enabled)
         enabled = "Y";
     else
         enabled = "N";
 
-    root = api_add_string(root, "Chain Enabled", enabled, false);
+    root = api_add_string(root, "Chain Enabled", enabled, true);
     root = api_add_int(root, "Chip Count", &chain->chip_count, false);
     root = api_add_int(root, "Device Diff", &opt_clover_device_diff, false);
     root = api_add_int(root, "Device Freq", &opt_clover_device_freq, false);
-    avg_temp = (double)chain->avg_temp;
-    root = api_add_double(root, "Temp Avg", &avg_temp, false);
-    avg_voltage_mv = (double)chain->avg_voltage_mv;
-    root = api_add_double(root, "Voltage Avg", &avg_voltage_mv, false);
-    voltage = (double)chain->voltage_pid.myOutput;
-    root = api_add_double(root, "Voltage", &voltage, false);
-    fan_duty = (int)chain->fan->pid.myOutput;
-    root = api_add_int(root, "Fan Duty", &fan_duty, false);
+    root = api_add_temp(root, "Temp Avg", &chain->avg_temp, false);
+    root = api_add_volts(root, "Voltage Avg", &chain->avg_voltage_mv, false);
+    root = api_add_volts(root, "Voltage", &chain->voltage_pid.myOutput, true);
+    root = api_add_temp(root, "Fan Duty", &chain->fan->pid.myOutput, true);
 
     return root;
 }
