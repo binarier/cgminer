@@ -789,6 +789,7 @@ static void clover10_detect(bool hotplug)
 			cgpu->name = chain->name;
 			cgpu->threads = 1;
 			cgpu->device_data = chain;
+            cgpu->chainNum = i + 1;
 			add_cgpu(cgpu);
 		}
 	}
@@ -1138,6 +1139,29 @@ static void clover_zero_stats(struct cgpu_info *cgpu)
 	}
 }
 
+static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
+{
+    struct api_data *root = NULL;
+    clover_chain_t *chain = (clover_chain_t *)cgpu->device_data;
+    char *enabled;
+
+    if (chain->enabled)
+        enabled = "Y";
+    else
+        enabled = "N";
+
+    root = api_add_string(root, "Chain Enabled", enabled, true);
+    root = api_add_int(root, "Chip Count", &chain->chip_count, false);
+    root = api_add_int(root, "Device Diff", &opt_clover_device_diff, false);
+    root = api_add_int(root, "Device Freq", &opt_clover_device_freq, false);
+    root = api_add_temp(root, "Temp Avg", &chain->avg_temp, false);
+    root = api_add_volts(root, "Voltage Avg", &chain->avg_voltage_mv, false);
+    root = api_add_volts(root, "Voltage", &chain->voltage_pid.myOutput, true);
+    root = api_add_temp(root, "Fan Duty", &chain->fan->pid.myOutput, true);
+
+    return root;
+}
+
 struct device_drv clover10_drv = {
 	.drv_id = DRIVER_clover10,
 	.dname = "Clover10",
@@ -1151,6 +1175,6 @@ struct device_drv clover10_drv = {
 	.get_statline_before = clover10_get_statline_before,
 	.min_diff = 1,
 	.thread_shutdown = clover_thread_shutdown,
-	.zero_stats = clover_zero_stats
-
+	.zero_stats = clover_zero_stats,
+    .get_api_stats = clover_api_stats
 };
