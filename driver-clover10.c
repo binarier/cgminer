@@ -59,7 +59,7 @@ float opt_clover_odd_level_adc_bias_mv = 3;
 float opt_clover_even_level_adc_bias_mv = 1.2;
 bool opt_clover_no_global_tuning = false;
 unsigned int opt_clover_closing_core = 150;
-float opt_clover_closing_voltage_bias = 0.5;
+float opt_clover_closing_voltage_bias = 0.4;
 uint32_t opt_clover_device_mask = 0xffffffff;
 float opt_clover_tuning_factor = 0.985;
 
@@ -80,12 +80,12 @@ static clover_chain_t clover10_chains[] = {
 		{.name = "0",  .gpio_reset = 32 * 6 + 0, .gpio_plug = 32 * 4 + 1,		.spi_bus = 1,	.spi_cs = 0, .i2c_bus = 1, .power_channel = 2, .led = "hash_led0", .fan = &clover10_fans[0], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
 		{.name = "1",  .gpio_reset = 32 * 6 + 1, .gpio_plug = 32 * 4 + 3,       .spi_bus = 1,	.spi_cs = 1, .i2c_bus = 1, .power_channel = 1, .led = "hash_led1", .fan = &clover10_fans[0], .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
 		{.name = "2",  .gpio_reset = 32 * 6 + 2, .gpio_plug = 32 * 4 + 5,		.spi_bus = 1,	.spi_cs = 2, .i2c_bus = 1, .power_channel = 0, .led = "hash_led2", .fan = &clover10_fans[0], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
-		{.name = "3",  .gpio_reset = 32 * 6 + 3, .gpio_plug = 32 * 4 + 7,       .spi_bus = 1,	.spi_cs = 3, .i2c_bus = 2, .power_channel = 0, .led = "hash_led3", .fan = &clover10_fans[1], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
+		{.name = "3",  .gpio_reset = 32 * 6 + 3, .gpio_plug = 32 * 4 + 7,       .spi_bus = 1,	.spi_cs = 3, .i2c_bus = 2, .power_channel = 2, .led = "hash_led3", .fan = &clover10_fans[1], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
 		{.name = "4",  .gpio_reset = 32 * 6 + 4, .gpio_plug = 32 * 4 + 9,       .spi_bus = 1,	.spi_cs = 4, .i2c_bus = 2, .power_channel = 1, .led = "hash_led4", .fan = &clover10_fans[1], .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
-		{.name = "5",  .gpio_reset = 32 * 6 + 5, .gpio_plug = 32 * 4 + 11,      .spi_bus = 1,	.spi_cs = 5, .i2c_bus = 2, .power_channel = 2, .led = "hash_led5", .fan = &clover10_fans[1], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
-		{.name = "6",  .gpio_reset = 32 * 6 + 6, .gpio_plug = 32 * 4 + 15,      .spi_bus = 1,	.spi_cs = 6, .i2c_bus = 3, .power_channel = 0, .led = "hash_led6", .fan = &clover10_fans[2], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
+		{.name = "5",  .gpio_reset = 32 * 6 + 5, .gpio_plug = 32 * 4 + 11,      .spi_bus = 1,	.spi_cs = 5, .i2c_bus = 2, .power_channel = 0, .led = "hash_led5", .fan = &clover10_fans[1], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
+		{.name = "6",  .gpio_reset = 32 * 6 + 6, .gpio_plug = 32 * 4 + 15,      .spi_bus = 1,	.spi_cs = 6, .i2c_bus = 3, .power_channel = 2, .led = "hash_led6", .fan = &clover10_fans[2], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
 		{.name = "7",  .gpio_reset = 32 * 6 + 7, .gpio_plug = 32 * 4 + 17,      .spi_bus = 1,	.spi_cs = 7, .i2c_bus = 3, .power_channel = 1, .led = "hash_led7", .fan = &clover10_fans[2], .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
-		{.name = "8",  .gpio_reset = 32 * 6 + 8, .gpio_plug = 32 * 0 + 3 + 352, .spi_bus = 1,	.spi_cs = 8, .i2c_bus = 3, .power_channel = 2, .led = "hash_led8", .fan = &clover10_fans[2], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},	//PL3
+		{.name = "8",  .gpio_reset = 32 * 6 + 8, .gpio_plug = 32 * 0 + 3 + 352, .spi_bus = 1,	.spi_cs = 8, .i2c_bus = 3, .power_channel = 0, .led = "hash_led8", .fan = &clover10_fans[2], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},	//PL3
 };
 
 
@@ -395,24 +395,23 @@ static void *status_report(void *argv)
 			fprintf(fp, "Hashpower:%.0f MHz\tWU:%.2f\tyield:%.2lf%%(%d)\n", sum_hashpower / 1000000.0, sum_hashpower / 0xffffffffu / opt_clover_device_diff * 60,
 					chain->tuning_diff1_yield  / (sum_hashpower / 0xffffffffu) * 100,
 					chain->tuning_nonce_length);
-//			fprintf(fp, "\n");
-//
-//			for (int i=0;i<chain->chip_count;i++)
-//			{
-//				clover_chip_t *chip = chain->chips + i;
-//
-//				fprintf(fp, "chip %d\n", chip->id);
-//
-//				for (int row=0;row<CLOVER_MULTI_CORE_FACTOR;row++)
-//				{
-//					for (int col=0;col<CLOVER_CORES_PER_CHIP;col++)
-//					{
-//						fprintf(fp, "%3d ", chip->core_results[col * CLOVER_MULTI_CORE_FACTOR + row]);
-//					}
-//					fprintf(fp, "\n");
-//				}
-//			}
+			fprintf(fp, "\n");
 
+			for (int i=0;i<chain->chip_count;i++)
+			{
+				clover_chip_t *chip = chain->chips + i;
+
+				fprintf(fp, "chip %d\n", chip->id);
+
+				for (int row=0;row<CLOVER_MULTI_CORE_FACTOR;row++)
+				{
+					for (int col=0;col<CLOVER_CORES_PER_CHIP;col++)
+					{
+						fprintf(fp, "%3d ", chip->core_results[col * CLOVER_MULTI_CORE_FACTOR + row]);
+					}
+					fprintf(fp, "\n");
+				}
+			}
 			fclose(fp);
 		}
 		cgsleep_ms(1000);
@@ -552,7 +551,7 @@ static void clover10_detect(bool hotplug)
 		
 		if ((opt_clover_device_mask & (1<<i)) == 0)
 		{
-			applog(LOG_WARNING, "chain %s by passed by device mask 0x%08x", chain->name, opt_clover_device_mask);
+			applog(LOG_WARNING, "chain %s bypassed by device mask 0x%08x", chain->name, opt_clover_device_mask);
 			continue;
 		}
 
@@ -586,7 +585,7 @@ static void clover10_detect(bool hotplug)
 		if (!chain->voltage_levels)
 			chain->voltage_levels = opt_clover_voltage_levels;
 		if (!chain->level_chips)
-			chain->level_chips = 3;
+			chain->level_chips = opt_clover_level_chips;
 		if (!chain->level_voltage_mv)
 			chain->level_voltage_mv = opt_clover_level_voltage_mv;
 		if (!chain->tuning_disabling_count)
@@ -1008,7 +1007,9 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 					chain->tuning_diff1_yield = (chain->tuning_nonce_length - 1) / duration * chip->device_diff;
 
 				//for test
-				if ((result.nonce & 0x03ffffff) < 0x2000)
+				/*
+				uint32_t n = result.nonce & 0x03ffffff;
+				if (n < 100000)
 				{
 					uint8_t m[32], d[12];
 					memcpy(m, work->midstates[result.subid], 32);
@@ -1020,6 +1021,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 					free(ms);
 					free(ds);
 				}
+				*/
 			}
 		}
 		hashes += ((int64_t)nonces << 32) * chip->device_diff;
