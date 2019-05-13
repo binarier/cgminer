@@ -20,6 +20,8 @@
 #define CLOVER10_CHIP_TUNING_NONCES 300
 #define CLOVER10_CHAIN_TUNING_NONCES 8000
 
+#define CLOVER10_FAN_PER_FANCTRL 2
+
 struct _clover_chain_t;
 typedef struct _clover_chain clover_chain_t;
 
@@ -38,6 +40,9 @@ typedef struct _clover_fan_control_t
 	bool reversed_polarity;
 
 	bool exit;
+
+	int fan_speed[CLOVER10_FAN_PER_FANCTRL];
+	int fan_count;
 } clover_fan_control_t;
 
 typedef struct
@@ -140,6 +145,7 @@ bool clover_eeprom_write(clover_chain_t *chain, clover_eeprom_t *eeprom);
 bool clover_fan_percent(clover_fan_control_t *fan, float percent);
 bool clover_soft_pwm_init(int gpio);
 bool clover_soft_pwm_set(int gpio, int duty_cycle_ns);
+bool clover_fan_speed_get(uint64_t *fan_speed, int fan_count);
 
 //option variables
 extern int opt_clover_spi_speed;

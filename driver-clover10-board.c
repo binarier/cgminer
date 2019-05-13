@@ -136,4 +136,55 @@ bool clover_soft_pwm_set(int gpio, int duty_cycle_ns)
 	return true;
 }
 
+bool clover_fan_speed_get(uint64_t *fan_speed, int fan_count)
+{
+	char buf[200];
+	char *t, *s;
+	uint64_t value;
+	int index = 0;
+	int ret;
 
+	const char *filepath = "/dev/gpio-counter";
+	const char *delim = " \t\r\n";
+
+	if (!fan_speed || (fan_count == 0))
+	{
+		return false;
+	}
+
+	if (!file_readall(filepath, buf, sizeof(buf), NULL))
+	{
+		applog(LOG_ERR, "failed to read '%s'.", filepath);
+		return false;
+	}
+
+	t = strtok_r(buf, delim, &s);
+
+	while (t)
+	{
+		ret = sscanf(t, "%lu", &value);
+		if (ret != 1)
+		{
+			applog(LOG_ERR, "The file content of '%s' is corrupted.", filepath);
+			return false;
+		}
+
+		fan_speed[index] = value;
+		index++;
+
+		if (index >= fan_count)
+		{
+			break;
+		}
+
+		t = strtok_r(NULL, delim, &s);
+	}
+
+	if (index != fan_count)
+	{
+		applog(LOG_ERR, "Not enough numbers in the %s.", filepath);
+		return false;
+	}
+
+	return true;
+}

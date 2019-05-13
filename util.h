@@ -72,6 +72,8 @@
 
 #define JSON_LOADS(str, err_ptr) json_loads((str), 0, (err_ptr))
 
+#define COUNTOF(array) (sizeof(array) / sizeof(array[0]))
+
 #ifdef HAVE_LIBCURL
 #include <curl/curl.h>
 typedef curl_proxytype proxytypes_t;

@@ -49,6 +49,8 @@ float opt_clover_fan_kd = 0.5;
 float opt_clover_fan_min = 10;
 float opt_clover_target_temp = 70;
 int opt_clover_fan_control_interval_ms = 200;
+int opt_clover_fan_speed_threshold = 500; /* rpm */
+int opt_clover_fan_speed_sample_interval_ms = 1000;
 char *opt_clover_status = NULL;
 int opt_clover_voltage_sample_interval_us = 10000;
 float opt_clover_voltage_p = 35;
@@ -65,13 +67,19 @@ float opt_clover_tuning_factor = 0.985;
 
 pthread_t status_thread;
 pthread_t fan_control_thread;
+pthread_t fan_speed_sample_thread;
+
+static int fan_speed_sample_thread_quit = 0;
+static int fan_speed_sample_thread_inited = 0;
 
 static clover_fan_control_t clover10_fans[] = {
-		//PL
-		{.pwm_gpio = 352 + 0 * 32 + 10, .reversed_polarity=true},
-		{.pwm_gpio = 352 + 0 * 32 + 11, .reversed_polarity=true},
-		{.pwm_gpio = 352 + 0 * 32 + 12, .reversed_polarity=true},
+	//PL
+	{.pwm_gpio = 352 + 0 * 32 + 10, .reversed_polarity=true, .fan_count = CLOVER10_FAN_PER_FANCTRL},
+	{.pwm_gpio = 352 + 0 * 32 + 11, .reversed_polarity=true, .fan_count = CLOVER10_FAN_PER_FANCTRL},
+	{.pwm_gpio = 352 + 0 * 32 + 12, .reversed_polarity=true, .fan_count = CLOVER10_FAN_PER_FANCTRL},
 };
+
+#define CLOVER10_FAN_TOTAL (COUNTOF(clover10_fans) * CLOVER10_FAN_PER_FANCTRL)
 
 // hardware layout
 #ifndef USE_CLOVER_FPGA
@@ -122,6 +130,134 @@ static void dumpwork(struct work *work, uint32_t nonce, uint8_t subid)
 		free(hash);
 		free(send);
 	}
+}
+
+static bool fan_speed_is_low(clover_fan_control_t *fan)
+{
+	int i;
+
+	for (i = 0; i < fan->fan_count; i++)
+	{
+		if (fan->fan_speed[i] < opt_clover_fan_speed_threshold)
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static void clover10_chain_shutdown(clover_chain_t *chain)
+{
+	if (chain != NULL)
+	{
+        applog(LOG_ERR, "chain %s: power down", chain->name);
+
+		chain->enabled = false;
+		gpio_set(chain->gpio_reset, true);
+		chain->power->enable(chain->power, false);
+		clover_fan_percent(chain->fan, 100);
+		chain->fan->exit = true;
+    }
+}
+
+static void clover10_chain_shutdown_all(void)
+{
+#if 0
+	int i;
+	clover_chain_t *chain;
+
+	static int once = 0;
+
+	if (__sync_val_compare_and_swap(&once, 0, 1))
+	{
+		return;
+	}
+
+	applog(LOG_ERR, "shutdown-all: \n");
+
+	fan_speed_sample_thread_quit = 1;
+
+	for (i = 0; i < COUNTOF(clover10_chains); i++)
+	{
+		chain = &clover10_chains[i];
+
+		if (chain->enabled)
+		{
+			clover10_chain_shutdown(chain);
+		}
+	}
+
+	cgsleep_ms(1000);
+
+	applog(LOG_ERR, "shutdown-all: now exit ..\n");
+
+	exit(1);
+#endif
+	applog(LOG_ERR, "TODO: need to implement %s()\n", __FUNCTION__);
+}
+
+static void *fan_speed_sample_thd(void *argv)
+{
+	int fan_speed[CLOVER10_FAN_TOTAL];
+	uint64_t a[COUNTOF(fan_speed)];
+	uint64_t b[COUNTOF(fan_speed)];
+	uint64_t *p0 = a, *p1 = b, *s;
+	clover_fan_control_t *fan;
+	int i, j, index;
+	int urgent;
+	int dump = 0;
+
+	clover_fan_speed_get(p0, COUNTOF(fan_speed));
+
+	while (!fan_speed_sample_thread_quit)
+	{
+		cgsleep_ms(opt_clover_fan_speed_sample_interval_ms);
+
+		clover_fan_speed_get(p1, COUNTOF(fan_speed));
+
+		urgent = 0;
+
+		for (i = 0; i < COUNTOF(clover10_fans); i++)
+		{
+			fan = &clover10_fans[i];
+
+			for (j = 0; j < fan->fan_count; j++)
+			{
+				index = CLOVER10_FAN_PER_FANCTRL * i + j;
+				fan_speed[index] = (int)((p1[index] - p0[index]) * (1000.0 / opt_clover_fan_speed_sample_interval_ms) * 60);
+				fan->fan_speed[j] = fan_speed[index];
+			}
+
+			if ((fan->chains_count > 0) && fan_speed_is_low(fan))
+			{
+				urgent = 1;
+			}
+		}
+
+		s = p0;
+		p0 = p1;
+		p1 = s;
+
+		fan_speed_sample_thread_inited = 1;
+
+		if (urgent)
+		{
+			for (i = 0; i < COUNTOF(fan_speed); i++)
+			{
+				applog(LOG_ERR, "fan%d: %d rpm", i, fan_speed[i]);
+			}
+		}
+		else if ((dump++ % 100) == 0)
+		{
+			for (i = 0; i < COUNTOF(fan_speed); i++)
+			{
+				applog(LOG_NOTICE, "fan%d: %d rpm", i, fan_speed[i]);
+			}
+		}
+	}
+
+	return NULL;
 }
 
 static void *voltage_control(void *v)
@@ -440,6 +576,12 @@ static void *fan_control(void *argv)
 			if (!chain->enabled)
 				continue;
 
+			if (fan_speed_is_low(fan))
+			{
+				applog(LOG_ERR, "chain %s: fan speed is low, now to shutdown the chain..", chain->name);
+				clover10_chain_shutdown_all();
+			}
+
 			for (int j=0;j<chain->chip_count;j++)
 			{
 				clover_chip_t *chip = &chain->chips[j];
@@ -509,7 +651,7 @@ static void clover10_detect(bool hotplug)
 	crcInit();
 	clover_driver_init(0);
 	crlog = _log;
-	
+
 	//init fan control
 	applog(LOG_WARNING, "fan_control:started with target temperature %.1f, min speed %.0f%%,  (Kp, Ki, Kd) = (%.2f, %.2f, %.2f)", opt_clover_target_temp, opt_clover_fan_min, opt_clover_fan_kp, opt_clover_fan_ki, opt_clover_fan_kd);
 	for (i = 0; i<sizeof(clover10_fans) / sizeof(clover10_fans[0]); i++)
@@ -542,13 +684,24 @@ static void clover10_detect(bool hotplug)
 		}
 	}
 
+	//create a thread for the fan speed sample.
+	if (pthread_create(&fan_speed_sample_thread, NULL, fan_speed_sample_thd, NULL))
+	{
+		applog(LOG_ERR, "failed to init fan speed sample thread %s", strerror(errno));
+		return;
+	}
+	while (!fan_speed_sample_thread_inited)
+	{
+		cgsleep_ms(10);
+	}
+
 	applog(LOG_INFO, "Initializing Chains");
 
 	for (i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
 		float board_temp = 0;
-		
+
 		if ((opt_clover_device_mask & (1<<i)) == 0)
 		{
 			applog(LOG_WARNING, "chain %s bypassed by device mask 0x%08x", chain->name, opt_clover_device_mask);
@@ -635,6 +788,12 @@ static void clover10_detect(bool hotplug)
 		else
 		{
 			applog(LOG_WARNING, "eeprom read successfully for chain %s", chain->name);
+		}
+
+		if (fan_speed_is_low(chain->fan))
+		{
+			applog(LOG_ERR, "chain %s: fan speed is low, skip the chain.", chain->name);
+			continue;
 		}
 
 		// >>>>>>> end of setup <<<<<<<<<
@@ -749,7 +908,7 @@ static void clover10_detect(bool hotplug)
 				cgsleep_ms(10);
 			}
 		}
-		
+
 		if (chain_failed)
 		{
 			applog(LOG_ERR, "chain %s failed, skipped", chain->name);
@@ -767,22 +926,48 @@ static void clover10_detect(bool hotplug)
 			continue;
 		}
 
-		chain->enabled = true;
 		if (opt_clover_update_eeprom)
 		{
 			clover_eeprom_write(chain, &eeprom);
 		}
+
+		//add to fan_control
+		chain->fan->chains[chain->fan->chains_count++] = chain;
+		PID_SetMode(&chain->fan->pid, PID_Mode_Automatic);	//can be called repeatedly
+
+		chain->enabled = true;
 	}
 
-	for (i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
+	for (i = 0; i < COUNTOF(clover10_fans); i++)
+	{
+		clover_fan_control_t *fan = &clover10_fans[i];
+
+		if (fan->chains_count > 0)
+		{
+			if (fan_speed_is_low(fan))
+			{
+				for (j = 0; j < fan->chains_count; j++)
+				{
+					clover_chain_t *chain = fan->chains[j];
+					clover10_chain_shutdown(chain);
+					applog(LOG_ERR, "Fan%d is low, power off chain %s.\n", i, chain->name);
+				}
+				fan->exit = true;
+				fan->chains_count = 0;
+			}
+		}
+		else
+		{
+			fan->exit = true;
+		}
+	}
+
+	for (i = 0; i < COUNTOF(clover10_chains); i++)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
 
 		if (chain->enabled)
 		{
-			//add to fan_control
-			chain->fan->chains[chain->fan->chains_count++] = chain;
-			PID_SetMode(&chain->fan->pid, PID_Mode_Automatic);	//can be called repeatedly
 			//create cgpu for the chip
 			struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
 			cgpu->drv = &clover10_drv;
@@ -1144,6 +1329,8 @@ static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
     struct api_data *root = NULL;
     clover_chain_t *chain = (clover_chain_t *)cgpu->device_data;
     char *enabled;
+	char buffer[16];
+	int i;
 
     if (chain->enabled)
         enabled = "Y";
@@ -1158,6 +1345,12 @@ static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
     root = api_add_volts(root, "Voltage Avg", &chain->avg_voltage_mv, false);
     root = api_add_volts(root, "Voltage", &chain->voltage_pid.myOutput, true);
     root = api_add_temp(root, "Fan Duty", &chain->fan->pid.myOutput, true);
+
+	for (i = 0; i < chain->fan->fan_count; i++)
+	{
+		snprintf(buffer, sizeof(buffer), "Fan%d Speed", i);
+		root = api_add_int(root, buffer, &chain->fan->fan_speed[i], true);
+	}
 
     return root;
 }
