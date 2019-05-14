@@ -208,6 +208,8 @@ static void *fan_speed_sample_thd(void *argv)
 	int urgent;
 	int dump = 0;
 
+	RenameThreadF("fan_spd_thd");
+
 	clover_fan_speed_get(p0, COUNTOF(fan_speed));
 
 	while (!fan_speed_sample_thread_quit)
@@ -263,6 +265,9 @@ static void *fan_speed_sample_thd(void *argv)
 static void *voltage_control(void *v)
 {
 	clover_chain_t *chain = v;
+
+	RenameThreadF("vol_ctrl_%d", chain - clover10_chains);
+
 	PID_init(&chain->voltage_pid, opt_clover_voltage_p, opt_clover_voltage_i, opt_clover_voltage_d, PID_Direction_Direct);
 	// low limit is the ideal output voltage
 	PID_SetOutputLimits(&chain->voltage_pid, 10000, opt_clover_level_voltage_start_mv * opt_clover_voltage_levels);
@@ -354,6 +359,9 @@ static void *global_tuning(void *v)
     PID_SetMode(&pid, PID_Mode_Automatic);	//use default output until set to automatic
     PID_SetSampleTime(&pid, sample_time);
     pid.mySetpoint = opt_clover_tuning_factor;
+
+	RenameThreadF("global_tn_%d", chain - clover10_chains);
+
 	while(chain->enabled)
 	{
 		cgsleep_ms(sample_time);
@@ -394,6 +402,9 @@ static void *global_tuning(void *v)
 static void *core_tuning(void *v)
 {
 	clover_chain_t *chain = v;
+
+	RenameThreadF("core_tn_%d", chain - clover10_chains);
+
 	while(chain->enabled)
 	{
 		cgsleep_ms(800);
@@ -484,6 +495,8 @@ static void *status_report(void *argv)
 {
 	volatile clover_chain_t *chain = argv;
 
+	RenameThreadF("sts_rpt_%d", chain - clover10_chains);
+
 	while (chain->enabled)
 	{
 		FILE *fp;
@@ -561,6 +574,9 @@ static void *fan_control(void *argv)
     int last_pwm = 0;
     clover_fan_control_t *fan = argv;
     unsigned int c = 0;
+
+	RenameThreadF("fan_ctrl_%d", fan - clover10_fans);
+
     while(!fan->exit)
     {
     	float min = 9999, max = 0;

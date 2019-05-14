@@ -3455,6 +3455,18 @@ void RenameThread(const char* name)
 #endif
 }
 
+void RenameThreadF(const char *format, ...)
+{
+	va_list args;
+	char buffer[64];
+
+	va_start(args, format);
+	vsnprintf(buffer, sizeof(buffer), format, args);
+	va_end(args);
+
+	RenameThread(buffer);
+}
+
 /* cgminer specific wrappers for true unnamed semaphore usage on platforms
  * that support them and for apple which does not. We use a single byte across
  * a pipe to emulate semaphore behaviour there. */
