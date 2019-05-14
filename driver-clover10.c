@@ -49,7 +49,8 @@ float opt_clover_fan_kd = 0.5;
 float opt_clover_fan_min = 10;
 float opt_clover_target_temp = 70;
 int opt_clover_fan_control_interval_ms = 200;
-int opt_clover_fan_speed_threshold = 500; /* rpm */
+int opt_clover_fan_speed_threshold = 100; /* rpm */
+int opt_clover_fan_error_max_ms = 5000;
 int opt_clover_fan_speed_sample_interval_ms = 1000;
 char *opt_clover_status = NULL;
 int opt_clover_voltage_sample_interval_us = 10000;
@@ -147,54 +148,39 @@ static bool fan_speed_is_low(clover_fan_control_t *fan)
 	return false;
 }
 
-static void clover10_chain_shutdown(clover_chain_t *chain)
+static void clover10_shutdown_chain(clover_chain_t *chain)
 {
 	if (chain != NULL)
 	{
-        applog(LOG_ERR, "chain %s: power down", chain->name);
+        applog(LOG_ERR, "chain %s: now to shutdown ..", chain->name);
 
 		chain->enabled = false;
+        cgsleep_ms(500);
 		gpio_set(chain->gpio_reset, true);
 		chain->power->enable(chain->power, false);
-		clover_fan_percent(chain->fan, 100);
-		chain->fan->exit = true;
     }
 }
 
-static void clover10_chain_shutdown_all(void)
+static void clover10_shutdown_chains_and_fanctrl(clover_fan_control_t *fan)
 {
-#if 0
-	int i;
 	clover_chain_t *chain;
+	int i;
 
-	static int once = 0;
-
-	if (__sync_val_compare_and_swap(&once, 0, 1))
+	for (i = 0; i < fan->chains_count; i++)
 	{
-		return;
-	}
-
-	applog(LOG_ERR, "shutdown-all: \n");
-
-	fan_speed_sample_thread_quit = 1;
-
-	for (i = 0; i < COUNTOF(clover10_chains); i++)
-	{
-		chain = &clover10_chains[i];
+		chain = fan->chains[i];
 
 		if (chain->enabled)
 		{
-			clover10_chain_shutdown(chain);
+			clover10_shutdown_chain(chain);
 		}
 	}
 
-	cgsleep_ms(1000);
+	fan->chains_count = 0;
 
-	applog(LOG_ERR, "shutdown-all: now exit ..\n");
+	fan->exit = true;
 
-	exit(1);
-#endif
-	applog(LOG_ERR, "TODO: need to implement %s()\n", __FUNCTION__);
+	applog(LOG_ERR, "Now to shutdown fanctrl-%d ..\n", fan - clover10_fans);
 }
 
 static void *fan_speed_sample_thd(void *argv)
@@ -574,15 +560,46 @@ static void *fan_control(void *argv)
     int last_pwm = 0;
     clover_fan_control_t *fan = argv;
     unsigned int c = 0;
+	int fan_error = 0;
+	int fan_error_max = opt_clover_fan_error_max_ms;
 
 	RenameThreadF("fan_ctrl_%d", fan - clover10_fans);
 
-    while(!fan->exit)
+	fan_error_max /= fan->pid.SampleTime;
+
+	while (!fan->exit)
     {
     	float min = 9999, max = 0;
 		//get temp
     	int count = 0;
     	float sum = 0;
+
+		if (!fan->chains_detected)
+		{
+			goto Continue;
+		}
+
+		if (fan->chains_count == 0)
+		{
+			fan->exit = true;
+			break;
+		}
+
+		if (fan_speed_is_low(fan))
+		{
+			fan_error++;
+
+			if (fan_error > fan_error_max)
+			{
+				clover10_shutdown_chains_and_fanctrl(fan);
+				break;
+			}
+		}
+		else
+		{
+			fan_error = 0;
+		}
+
 		for (int i=0;i<fan->chains_count;i++)
 		{
 			float chain_temp = 0;
@@ -592,18 +609,12 @@ static void *fan_control(void *argv)
 			if (!chain->enabled)
 				continue;
 
-			if (fan_speed_is_low(fan))
-			{
-				applog(LOG_ERR, "chain %s: fan speed is low, now to shutdown the chain..", chain->name);
-				clover10_chain_shutdown_all();
-			}
-
 			for (int j=0;j<chain->chip_count;j++)
 			{
 				clover_chip_t *chip = &chain->chips[j];
 				if (!clover_get_temp(chain->spi_fd, chip->id, &chip->temp, chip->temp_offset, 1))
 				{
-					applog(LOG_WARNING, "[fan-%d] get voltage of chip %s.%s failed", fan->id, chain->name, chip->name);
+					applog(LOG_WARNING, "[fan-%d] get temp of chip %s.%s failed", fan->id, chain->name, chip->name);
 				}
 				else
 				{
@@ -650,6 +661,8 @@ static void *fan_control(void *argv)
 			last_tmp = temp;
 			last_pwm = pwm;
 		}
+
+Continue:
 		cgsleep_ms(fan->pid.SampleTime);
     }
 
@@ -962,20 +975,11 @@ static void clover10_detect(bool hotplug)
 		{
 			if (fan_speed_is_low(fan))
 			{
-				for (j = 0; j < fan->chains_count; j++)
-				{
-					clover_chain_t *chain = fan->chains[j];
-					clover10_chain_shutdown(chain);
-					applog(LOG_ERR, "Fan%d is low, power off chain %s.\n", i, chain->name);
-				}
-				fan->exit = true;
-				fan->chains_count = 0;
+				clover10_shutdown_chains_and_fanctrl(fan);
 			}
 		}
-		else
-		{
-			fan->exit = true;
-		}
+
+		fan->chains_detected = 1;
 	}
 
 	for (i = 0; i < COUNTOF(clover10_chains); i++)

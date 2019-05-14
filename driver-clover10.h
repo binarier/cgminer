@@ -43,6 +43,7 @@ typedef struct _clover_fan_control_t
 
 	int fan_speed[CLOVER10_FAN_PER_FANCTRL];
 	int fan_count;
+	int chains_detected;
 } clover_fan_control_t;
 
 typedef struct
