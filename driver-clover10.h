@@ -112,6 +112,7 @@ struct _clover_chain
 	uint8_t last_sendwork_chip;	//for round-robin
 	PidType voltage_pid;
 	pthread_mutex_t voltage_running_mutex;
+	pthread_t status_thread;
 	pthread_t voltage_thread;
 	pthread_t tuning_core_thread;
 	pthread_t tuning_global_thread;

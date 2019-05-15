@@ -66,10 +66,7 @@ float opt_clover_closing_voltage_bias = 0.4;
 uint32_t opt_clover_device_mask = 0xffffffff;
 float opt_clover_tuning_factor = 0.985;
 
-pthread_t status_thread;
-pthread_t fan_control_thread;
-pthread_t fan_speed_sample_thread;
-
+static pthread_t fan_speed_sample_thread;
 static int fan_speed_sample_thread_quit = 0;
 static int fan_speed_sample_thread_inited = 0;
 
@@ -706,7 +703,7 @@ static void clover10_detect(bool hotplug)
 	    fan->pid.mySetpoint = opt_clover_target_temp;
 	    fan->pid.myOutput = 100;	//default full
 
-		if (pthread_create(&fan_control_thread, NULL, fan_control, fan))
+		if (pthread_create(&fan->thread, NULL, fan_control, fan))
 		{
 			applog(LOG_ERR, "failed to init fan control thread %d:%s", i, strerror(errno));
 			return;
@@ -1066,7 +1063,7 @@ bool clover10_thread_init(struct thr_info *thr)
 
 	if (opt_clover_status)
 	{
-		if (pthread_create(&status_thread, NULL, status_report, chain))
+		if (pthread_create(&chain->status_thread, NULL, status_report, chain))
 		{
 			applog(LOG_ERR, "failed to init status report thread:%s", strerror(errno));
 		}
