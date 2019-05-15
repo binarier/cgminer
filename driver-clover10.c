@@ -914,24 +914,23 @@ static void clover10_detect(bool hotplug)
 					break;
 				}
 
-	//			applog(LOG_WARNING, "chip %s voltage %.4f", chip->name, chip->voltage);
-	//			float thv = opt_clover_level_voltage_start_mv / 1000.0 * 1.08;
-	//			if (chip->voltage > thv)
-	//			{
-	//				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, 0x1);
-	//				applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open 1 quad-core to lower the voltage", chip->name, chip->voltage, thv);
-	//
-	//				cgsleep_ms(10);
-	//
-	//				if (clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 2))
-	//				{
-	//					applog(LOG_WARNING, "chip %s new voltage %.4f", chip->name, chip->voltage);
-	//				}
-	//			}
+				float thv = opt_clover_level_voltage_start_mv / 1000.0 * 1.1;
+				if (chip->voltage > thv)
+				{
+					clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, 0x1);
+					applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open 1 quad-core to lower the voltage", chip->name, chip->voltage, thv);
+
+					cgsleep_ms(10);
+
+					if (clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 2))
+					{
+						applog(LOG_WARNING, "chip %s new voltage %.4f", chip->name, chip->voltage);
+					}
+				}
 
 				chip->enabled = true;
 				applog(LOG_WARNING, "setup finished:%s.%d", chain->name, chip->id);
-				cgsleep_ms(10);
+				cgsleep_ms(1);
 			}
 		}
 
