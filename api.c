@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include <limits.h>
 #include <sys/types.h>
+#include <jansson.h>
 
 #include "compat.h"
 #include "miner.h"
@@ -460,8 +461,8 @@ static const char *JSON_PARAMETER = "parameter";
 #define MSG_CAMPSTARTING 129
 #endif /* HAVE_CAMP */
 
-#define MSG_DEVERRS 130
-#define MSG_DEVERRS_EMPTY 131
+#define MSG_EVENTS 130
+#define MSG_NO_EVENT 131
 
 enum code_severity {
 	SEVERITY_ERR,
@@ -635,8 +636,8 @@ struct CODES {
  { SEVERITY_SUCC,  MSG_CAMP,	PARAM_NONE,	"CAMP started" },
  { SEVERITY_ERR,  MSG_CAMPSTARTING,	PARAM_NONE,	"Duplicated CAMP request" },
 #endif /* HAVE_CAMP */
- { SEVERITY_SUCC,  MSG_DEVERRS,	PARAM_NONE,	"Device errors" },
- { SEVERITY_SUCC,  MSG_DEVERRS_EMPTY, PARAM_NONE, "No device error record"},
+ { SEVERITY_SUCC,  MSG_EVENTS,	PARAM_NONE,	"Events" },
+ { SEVERITY_SUCC,  MSG_NO_EVENT, PARAM_NONE, "No event"},
  { SEVERITY_FAIL, 0, 0, NULL }
 };
 
@@ -4183,41 +4184,60 @@ static void startcamp(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char
 
 #endif /* HAVE_CAMP */
 
-static void deverrs(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __maybe_unused char *param, bool isjson, __maybe_unused char group)
+static void minerevents(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __maybe_unused char *param, bool isjson, __maybe_unused char group)
 {
 	struct api_data *root = NULL;
 	bool io_open;
-    struct dev_error_entry *de;
-    int i = 0;
+    int index;
+    json_t *ev_obj, *ev_id, *ev_time, *ev_elapsed, *ev_msg;
+    int id, elapsed;
+    time_t time;
+    const char *msg = NULL;
 
-    if ((g_dev_err_recs == NULL) || (g_dev_err_recs->count == 0)) {
-        message(io_data, MSG_DEVERRS_EMPTY, 0, NULL, isjson);
+    if (json_array_size(cgevents->events) == 0) {
+        message(io_data, MSG_NO_EVENT, 0, NULL, isjson);
         return;
     }
 
-	message(io_data, MSG_DEVERRS, 0, NULL, isjson);
+	message(io_data, MSG_EVENTS, 0, NULL, isjson);
 
     if (isjson) {
         io_open = io_add(io_data, COMSTR JSON_DEVERRS);
     }
 
-    mutex_lock(&g_dev_err_recs->lock);
+    mutex_lock(&cgevents->lock);
 
-    de = g_dev_err_recs->next;
-    while (de != NULL) {
-        root = api_add_int(root, "Dev", &de->dev_id, false);
-        root = api_add_time(root, "Time", &de->time, false);
-        root = api_add_int(root, "Elapsed", &de->elapsed, false);
-        root = api_add_const(root, "Error", get_dev_error_string(de->errnum), false);
+    json_array_foreach(cgevents->events, index, ev_obj) {
+        ev_id = json_object_get(ev_obj, "id");
+        if (!ev_id)
+            break;
+        id = json_integer_value(ev_id);
+        root = api_add_int(root, "ID", &id, false);
 
-        root = print_data(io_data, root, isjson, isjson && (i > 0));
+        ev_time = json_object_get(ev_obj, "time");
+        if (!ev_time)
+            break;
+        time = (time_t)json_integer_value(ev_time);
+        root = api_add_time(root, "Time", &time, false);
 
-        i ++;
+        ev_elapsed = json_object_get(ev_obj, "elapsed");
+        if (!ev_elapsed)
+            break;
+        elapsed = json_integer_value(ev_elapsed);
+        root = api_add_int(root, "Elapsed", &elapsed, false);
 
-        de = de->next;
+        ev_msg = json_object_get(ev_obj, "msg");
+        if (!ev_msg)
+            break;
+        msg = json_string_value(ev_msg);
+        if (!msg)
+            break;
+        root = api_add_const(root, "Event", msg, false);
+
+        root = print_data(io_data, root, isjson, isjson && (index > 0));
     }
 
-    mutex_unlock(&g_dev_err_recs->lock);
+    mutex_unlock(&cgevents->lock);
 
     if (isjson && io_open) {
 		io_close(io_data);
@@ -4290,7 +4310,7 @@ struct CMDS {
 #ifdef HAVE_CAMP_DEBUG
     { "startcamptest",      startcamp,  true,   false },
 #endif /* HAVE_CAMP_DEBUG */
-    { "deverrs",    deverrs,    false,  true},
+    { "events",    minerevents,    false,  true},
 	{ NULL,			NULL,		false,	false }
 };
 

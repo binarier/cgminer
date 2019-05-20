@@ -1494,7 +1494,6 @@ static int64_t T1_scanwork(struct thr_info *thr)
 		       cid, CHAIN_DEAD_TIME / 60);
 		// TODO: should restart current chain only
 		/* Exit cgminer, allowing systemd watchdog to restart */
-        add_dev_error_rec(t1->chain_id, DEV_ERR_CHAIN_NO_SHARE);
 		power_down_all_chain();
 		exit(1);
 	}
@@ -1598,7 +1597,6 @@ static int64_t T1_scanwork(struct thr_info *thr)
 				       cid);
 				/* Exit cgminer, allowing systemd watchdog to
 				 * restart */
-				add_dev_error_rec(cid, DEV_ERR_CHAIN_RESET);
 				power_down_all_chain();
 				exit(1);
 			}

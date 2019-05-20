@@ -4216,155 +4216,101 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
 
 #endif /* HAVE_CAMP */
 
-#define DEV_ERROR_REC_FILE "/usr/var/.deverrs"
-#define DEV_ERROR_MAX_NUM 64
+char *opt_event_file = "/usr/var/.deverrs";
+int opt_event_max_num = 64;
 
-struct dev_error_recs *g_dev_err_recs;
+struct cgevents_s *cgevents;
 
-static const char *dev_errors[] = {
-    "Unknown",
-    "NoShare",
-    "Reset"
-};
-
-const char *get_dev_error_string(dev_errno errnum)
+static void cgevent_save(void)
 {
-    if (errnum < DEV_ERRNO_MAX) {
-        return dev_errors[errnum];
+    size_t s = json_array_size(cgevents->events);
+    if (s == 0) {
+        return;
     }
-    return dev_errors[UNKNOWN_DEV_ERROR];
+
+    mutex_lock(&cgevents->lock);
+
+    if (json_dump_file(cgevents->events, opt_event_file, JSON_COMPACT) == 0) {
+        applog(LOG_NOTICE, "Saved %zu events", s);
+    }
+    else {
+        applog(LOG_WARNING, "Failed to save events");
+    }
+
+    mutex_unlock(&cgevents->lock);
 }
 
-static void save_dev_error_recs(void)
+void cgevent_init(void)
 {
-    FILE *fp;
-    struct dev_error_entry *de;
-    int recs = 0;
+    json_error_t ev_err;
+    json_t *events = NULL;
     
-    if (g_dev_err_recs->count == 0) {
+    cgevents = cgmalloc(sizeof(struct cgevents_s));
+    if (!cgevents) {
         return;
     }
 
-    fp = fopen(DEV_ERROR_REC_FILE, "w+");
-    if (fp == NULL) {
-        applog(LOG_ERR, "Cannot open dev error file for writing");
-        return;
+    mutex_init(&cgevents->lock);
+
+    events = json_load_file(opt_event_file, 0, &ev_err);
+    if (events == NULL) {
+        applog(LOG_WARNING, "Failed to load events (%s)", ev_err.text);
     }
-
-    mutex_lock(&g_dev_err_recs->lock);
-
-    de = g_dev_err_recs->next;
-    while ((de != NULL) && (recs <= DEV_ERROR_MAX_NUM)) {
-        fprintf(fp, "%d,%d,%d,%d\n", de->dev_id, (int)de->time, de->elapsed, de->errnum);
-
-        de = de->next;
-
-        recs ++;
-    }
-
-    mutex_unlock(&g_dev_err_recs->lock);
-
-    fclose(fp);
-
-    applog(LOG_NOTICE, "Saved %d(out of %ld) dev errors", recs, g_dev_err_recs->count);
-}
-
-void init_dev_error_rec(void)
-{
-    FILE *fp;
-    int recs = 0, ret;
-    int dev_id, time, elapsed, errnum;
-    struct dev_error_entry *de = NULL, *tail = NULL;
-    
-    g_dev_err_recs = cgmalloc(sizeof(struct dev_error_recs));
-    if (!g_dev_err_recs) {
-        return;
-    }
-
-    g_dev_err_recs->next = NULL;
-    g_dev_err_recs->count = 0;
-    mutex_init(&g_dev_err_recs->lock);
-
-    fp = fopen(DEV_ERROR_REC_FILE, "r");
-    if (fp == NULL) {
-        applog(LOG_NOTICE, "Dev record file does not exist");
-        return;
-    }
-
-    mutex_lock(&g_dev_err_recs->lock);
-
-    errnum = -1;
-    ret = fscanf(fp, "%d,%d,%d,%d", &dev_id, &time, &elapsed, &errnum);
-    while ((ret != EOF) && (recs <= DEV_ERROR_MAX_NUM)) {
-        if (errnum > 0) {
-            de = cgmalloc((sizeof(struct dev_error_entry)));
-            if (de == NULL) {
-                break;
-            }
-
-            de->dev_id = dev_id;
-            de->time = (time_t)time;
-            de->elapsed = elapsed;
-            de->errnum = errnum;
-            de->next = NULL;
-
-            if (g_dev_err_recs->next == NULL) {
-                g_dev_err_recs->next = de;
-            }
-
-            if (tail != NULL) {
-                tail->next = de;
-            }
-            tail = de;
-
-            recs ++;
-
-            errnum = -1;
-            ret = fscanf(fp, "%d,%d,%d,%d", &dev_id, &time, &elapsed, &errnum);
-        }
-        else {
-            break;
+    else {
+        if (!json_is_array(events)) {
+            applog(LOG_WARNING, "Invalid events format");
+            
+            json_decref(events);
+            events = NULL;
         }
     }
 
-    g_dev_err_recs->count = recs;
+    if (events == NULL) {
+        events = json_array();
+    }
 
-    mutex_unlock(&g_dev_err_recs->lock);
+    mutex_lock(&cgevents->lock);
+    cgevents->events = events;
+    mutex_unlock(&cgevents->lock);
  
-    fclose(fp);
-
-    applog(LOG_NOTICE, "Loaded %ld dev errors", g_dev_err_recs->count);
+    applog(LOG_NOTICE, "Loaded %zu events", json_array_size(events));
 }
 
-void add_dev_error_rec(int dev_id, dev_errno errnum)
+void cgevent_add(int dev_id, const char *message)
 {
-    struct dev_error_entry *de;
+    json_t *ev_obj;
+    size_t s;
     struct timeval tv = {0, 0};
     
-    if (g_dev_err_recs == NULL) {
+    if (cgevents == NULL)
         return;
-    }
-
-    de = cgmalloc(sizeof(struct dev_error_entry));
-    if (de == NULL) {
-        applog(LOG_ERR, "Failed to add dev error record, dev %d, errnum %d", dev_id, errnum);
+    if (message == NULL)
         return;
-    }
+    if (strnlen(message, 2) == 0)
+        return;
 
+    ev_obj = json_object();
+    if (!ev_obj)
+        return;
+
+    json_object_set_new(ev_obj, "id", json_integer(dev_id));
     cgtime(&tv);
-    de->dev_id = dev_id;
-    de->time = tv.tv_sec;
-    de->elapsed = (int)total_secs;
-    de->errnum = errnum;
+    json_object_set_new(ev_obj, "time", json_integer(tv.tv_sec));
+    json_object_set_new(ev_obj, "elapsed", json_integer((int)total_secs));
+    json_object_set_new(ev_obj, "msg", json_stringn(message, CGEVENT_MSG_SIZE));
+    
+    mutex_lock(&cgevents->lock);
 
-    mutex_lock(&g_dev_err_recs->lock);
+    json_array_insert(cgevents->events, 0, ev_obj);
 
-    de->next = g_dev_err_recs->next;
-    g_dev_err_recs->next = de;
-    g_dev_err_recs->count ++;
+    s = json_array_size(cgevents->events);
+    while (s > opt_event_max_num) {
+        json_array_remove(cgevents->events, s - 1);
+        s = json_array_size(cgevents->events);
+    }
 
-    mutex_unlock(&g_dev_err_recs->lock);
+    mutex_unlock(&cgevents->lock);
 
-    save_dev_error_recs();
+    cgevent_save();
 }
 

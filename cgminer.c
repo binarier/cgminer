@@ -2206,6 +2206,12 @@ static struct opt_table opt_config_table[] = {
 	OPT_WITHOUT_ARG("--worktime",
 			opt_set_bool, &opt_worktime,
 			"Display extra work time debug information"),
+    OPT_WITH_ARG("--event-file",
+		     opt_set_charp, NULL, &opt_event_file,
+		     "Full path to the event file"),
+    OPT_WITH_ARG("--event-limit",
+		     set_int_1_to_255, NULL, &opt_event_max_num,
+		     "Maximum number of events to store"),
 	OPT_ENDTABLE
 };
 
@@ -10622,7 +10628,7 @@ int main(int argc, char *argv[])
 		openlog(PACKAGE, LOG_PID, LOG_USER);
 #endif
 
-    init_dev_error_rec();
+    cgevent_init();
 
 	#if defined(unix) || defined(__APPLE__)
 		if (opt_stderr_cmd)
@@ -10826,6 +10832,8 @@ begin_bench:
 	sd_notify(false, "READY=1\n"
 		"STATUS=Started");
 #endif
+
+    cgevent_add(0, "Mining started");
 
     /* Once everything is set up, main() becomes the getwork scheduler */
 	while (42) {
