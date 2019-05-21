@@ -10595,6 +10595,8 @@ int main(int argc, char *argv[])
 	pthread_detach(thr->pth);
 #endif
 
+    cgevent_init();
+
 	/* Use the DRIVER_PARSE_COMMANDS macro to fill all the device_drvs */
 	DRIVER_PARSE_COMMANDS(DRIVER_FILL_DEVICE_DRV)
 
@@ -10631,9 +10633,7 @@ int main(int argc, char *argv[])
 		openlog(PACKAGE, LOG_PID, LOG_USER);
 #endif
 
-    cgevent_init();
-
-	#if defined(unix) || defined(__APPLE__)
+    #if defined(unix) || defined(__APPLE__)
 		if (opt_stderr_cmd)
 			fork_monitor();
 	#endif // defined(unix)
