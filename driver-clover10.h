@@ -179,4 +179,5 @@ extern unsigned int opt_clover_closing_core;
 extern float opt_clover_closing_voltage_bias;
 extern uint32_t opt_clover_device_mask;
 extern float opt_clover_tuning_factor;
+extern int opt_clover_fan_speed_threshold;
 #endif

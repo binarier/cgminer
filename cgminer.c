@@ -1794,7 +1794,10 @@ static struct opt_table opt_config_table[] = {
 				"set enabling device mask, LSB means device 0"),
 		OPT_WITH_ARG("--clover-tuning-factor",
 				opt_set_floatval, opt_show_floatval, &opt_clover_tuning_factor,
-					 "global tuning factor (only without --clover-no-global-tuning"),
+                "global tuning factor (only without --clover-no-global-tuning"),
+		OPT_WITH_ARG("--clover-fan-speed-threshold",
+		        set_int_0_to_9999, NULL, &opt_clover_fan_speed_threshold,
+		        opt_hidden),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",
