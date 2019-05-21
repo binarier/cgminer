@@ -16,6 +16,7 @@
 #include <ctype.h>
 #include <stdarg.h>
 #include <string.h>
+#include <pthread.h>
 #include <jansson.h>
 #ifdef HAVE_LIBCURL
 #include <curl/curl.h>
@@ -4217,9 +4218,10 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
 #endif /* HAVE_CAMP */
 
 char *opt_event_file = "/usr/var/.deverrs";
-int opt_event_max_num = 64;
+int opt_event_max_num = 128;
 
-struct cgevents_s *cgevents;
+struct cgevents_s *cgevents = NULL;
+pthread_t cgevent_thread;
 
 static void cgevent_save(void)
 {
@@ -4240,6 +4242,22 @@ static void cgevent_save(void)
     mutex_unlock(&cgevents->lock);
 }
 
+static void *cgevent_save_thread(void *arg)
+{
+    RenameThreadF("Events");
+
+    while (42) {
+        if (cgevents->save_flag > 0) {
+            cgevent_save();
+            cgevents->save_flag = 0;
+        }
+
+        cgsleep_ms(10000);
+    }
+    return NULL;
+}
+
+
 void cgevent_init(void)
 {
     json_error_t ev_err;
@@ -4250,6 +4268,7 @@ void cgevent_init(void)
         return;
     }
 
+    cgevents->save_flag = 0;
     mutex_init(&cgevents->lock);
 
     events = json_load_file(opt_event_file, 0, &ev_err);
@@ -4274,15 +4293,19 @@ void cgevent_init(void)
     mutex_unlock(&cgevents->lock);
  
     applog(LOG_NOTICE, "Loaded %zu events", json_array_size(events));
+
+    pthread_create(&cgevent_thread, NULL, cgevent_save_thread, (void*)cgevents);
 }
 
-void cgevent_add(int dev_id, const char *message)
+void _cgevent_add(const char *type, int dev_id, const char *message)
 {
     json_t *ev_obj;
     size_t s;
     struct timeval tv = {0, 0};
     
     if (cgevents == NULL)
+        return;
+    if (type == NULL)
         return;
     if (message == NULL)
         return;
@@ -4293,6 +4316,7 @@ void cgevent_add(int dev_id, const char *message)
     if (!ev_obj)
         return;
 
+    json_object_set_new(ev_obj, "type", json_string(type));
     json_object_set_new(ev_obj, "id", json_integer(dev_id));
     cgtime(&tv);
     json_object_set_new(ev_obj, "time", json_integer(tv.tv_sec));
@@ -4311,6 +4335,6 @@ void cgevent_add(int dev_id, const char *message)
 
     mutex_unlock(&cgevents->lock);
 
-    cgevent_save();
+    cgevents->save_flag ++;
 }
 

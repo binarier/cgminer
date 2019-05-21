@@ -590,7 +590,7 @@ static void *fan_control(void *argv)
 			{
 				clover10_shutdown_chains_and_fanctrl(fan);
 
-                cgevent_add(fan->id, "Fan error");
+                cgevent_add("Fan", fan->id, "Fan error");
 				break;
 			}
 		}

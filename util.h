@@ -200,12 +200,22 @@ extern int opt_event_max_num;
 
 struct cgevents_s {
     pthread_mutex_t lock;
+    int save_flag;
     json_t *events;
 };
 
 extern struct cgevents_s *cgevents;
 
 void cgevent_init(void);
-void cgevent_add(int dev_id, const char *message);
+
+#define cgevent_add(_type, _id, _fmt, ...) do { \
+	if (cgevents != NULL) { \
+		char tmp43[256]; \
+		snprintf(tmp43, sizeof(tmp43), _fmt, ##__VA_ARGS__); \
+		_cgevent_add(_type, _id, tmp43); \
+	} \
+} while (0)
+
+void _cgevent_add(const char *type, int dev_id, const char *message);
 
 #endif /* __UTIL_H__ */

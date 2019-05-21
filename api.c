@@ -277,7 +277,7 @@ static const char *OSINFO =
 #define _SETCONFIG	"SETCONFIG"
 #define _USBSTATS	"USBSTATS"
 #define _LCD		"LCD"
-#define _DEVERRS    "DEVERRS"
+#define _EVENTS     "EVENTS"
 
 static const char ISJSON = '{';
 #define JSON0		"{"
@@ -322,7 +322,7 @@ static const char ISJSON = '{';
 #define JSON_SETCONFIG	JSON1 _SETCONFIG JSON2
 #define JSON_USBSTATS	JSON1 _USBSTATS JSON2
 #define JSON_LCD	JSON1 _LCD JSON2
-#define JSON_DEVERRS JSON1 _DEVERRS JSON2
+#define JSON_EVENTS JSON1 _EVENTS JSON2
 #define JSON_END	JSON4 JSON5
 #define JSON_END_TRUNCATED	JSON4_TRUNCATED JSON5
 #define JSON_BETWEEN_JOIN	","
@@ -4189,10 +4189,11 @@ static void minerevents(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __
 	struct api_data *root = NULL;
 	bool io_open;
     int index;
-    json_t *ev_obj, *ev_id, *ev_time, *ev_elapsed, *ev_msg;
+    json_t *ev_obj, *ev_type, *ev_id, *ev_time, *ev_elapsed, *ev_msg;
     int id, elapsed;
     time_t time;
     const char *msg = NULL;
+    const char *type = NULL;
 
     if (json_array_size(cgevents->events) == 0) {
         message(io_data, MSG_NO_EVENT, 0, NULL, isjson);
@@ -4202,12 +4203,20 @@ static void minerevents(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __
 	message(io_data, MSG_EVENTS, 0, NULL, isjson);
 
     if (isjson) {
-        io_open = io_add(io_data, COMSTR JSON_DEVERRS);
+        io_open = io_add(io_data, COMSTR JSON_EVENTS);
     }
 
     mutex_lock(&cgevents->lock);
 
     json_array_foreach(cgevents->events, index, ev_obj) {
+        ev_type = json_object_get(ev_obj, "type");
+        if (!ev_type)
+            break;
+        type = json_string_value(ev_type);
+        if (!type)
+            break;
+        root = api_add_const(root, "Type", type, false);
+        
         ev_id = json_object_get(ev_obj, "id");
         if (!ev_id)
             break;
