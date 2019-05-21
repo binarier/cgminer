@@ -198,8 +198,6 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
 extern char *opt_event_file;
 extern int opt_event_max_num;
 
-#define CGEVENT_MSG_SIZE 128
-
 struct cgevents_s {
     pthread_mutex_t lock;
     json_t *events;

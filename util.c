@@ -4297,7 +4297,7 @@ void cgevent_add(int dev_id, const char *message)
     cgtime(&tv);
     json_object_set_new(ev_obj, "time", json_integer(tv.tv_sec));
     json_object_set_new(ev_obj, "elapsed", json_integer((int)total_secs));
-    json_object_set_new(ev_obj, "msg", json_stringn(message, CGEVENT_MSG_SIZE));
+    json_object_set_new(ev_obj, "msg", json_string(message));
     
     mutex_lock(&cgevents->lock);
 
