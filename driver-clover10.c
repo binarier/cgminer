@@ -1252,6 +1252,12 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 			clover_chip_t *chip = &chain->chips[i];
 			if (!chip->enabled)
 				continue;
+			if (chip->flush)
+			{
+				chip->rxfifo = 0;
+				target = chip;
+				break;
+			}
 			if (chip->rxfifo < opt_clover_rx_fifo_length && (!target || chip->rxfifo < target->rxfifo))
 				target = chip;
 		}
