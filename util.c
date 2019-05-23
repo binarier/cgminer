@@ -4217,7 +4217,7 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
 
 #endif /* HAVE_CAMP */
 
-char *opt_event_file = "/usr/var/.deverrs";
+char *opt_event_file = NULL;
 int opt_event_max_num = 128;
 
 struct cgevents_s *cgevents = NULL;
@@ -4229,6 +4229,10 @@ static void cgevent_save(void)
     if (s == 0) {
         return;
     }
+    if (opt_event_file == NULL)
+        return;
+    if (strnlen(opt_event_file, 2) == 0)
+        return;
 
     mutex_lock(&cgevents->lock);
 
@@ -4271,16 +4275,19 @@ void cgevent_init(void)
     cgevents->save_flag = 0;
     mutex_init(&cgevents->lock);
 
-    events = json_load_file(opt_event_file, 0, &ev_err);
-    if (events == NULL) {
-        applog(LOG_WARNING, "Failed to load events (%s)", ev_err.text);
-    }
-    else {
-        if (!json_is_array(events)) {
-            applog(LOG_WARNING, "Invalid events format");
-            
-            json_decref(events);
-            events = NULL;
+    if ((opt_event_file != NULL) && (strnlen(opt_event_file, 2) > 0)) {
+
+        events = json_load_file(opt_event_file, 0, &ev_err);
+        if (events == NULL) {
+            applog(LOG_WARNING, "Failed to load events (%s)", ev_err.text);
+        }
+        else {
+            if (!json_is_array(events)) {
+                applog(LOG_WARNING, "Invalid events format");
+
+                json_decref(events);
+                events = NULL;
+            }
         }
     }
 
@@ -4291,8 +4298,9 @@ void cgevent_init(void)
     mutex_lock(&cgevents->lock);
     cgevents->events = events;
     mutex_unlock(&cgevents->lock);
- 
-    applog(LOG_NOTICE, "Loaded %zu events", json_array_size(events));
+
+    if (opt_event_file != NULL)
+        applog(LOG_NOTICE, "Loaded %zu events", json_array_size(events));
 
     pthread_create(&cgevent_thread, NULL, cgevent_save_thread, (void*)cgevents);
 }
