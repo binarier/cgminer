@@ -830,7 +830,7 @@ static void clover10_detect(bool hotplug)
 
 		applog(LOG_WARNING, "Powering on chain %s", chain->name);
 		if (!chain->power->set_voltage(chain->power, opt_clover_level_voltage_start_mv * chain->voltage_levels) ||
-			!chain->power->set_timeout(chain->power, opt_clover_power_timeout_s) ||
+			!chain->power->set_timeout(chain->power, 180) ||
 			!chain->power->enable(chain->power, true))
 		{
 			applog(LOG_ERR, "power up failed of chain %s :%s", chain->name, strerror(errno));
@@ -1007,6 +1007,8 @@ bool clover10_thread_init(struct thr_info *thr)
 	clover_chain_t *chain = cgpu->device_data;
 
 	pthread_mutex_init(&chain->voltage_running_mutex, NULL);
+
+	chain->power->set_timeout(chain->power, opt_clover_power_timeout_s);
 
 	pthread_create(&chain->voltage_thread, NULL, voltage_control, chain);
 	usleep(3000 * 1000);
