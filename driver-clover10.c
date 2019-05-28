@@ -638,13 +638,13 @@ static void *fan_control(void *argv)
 		if (count)
 		{
 			//avg
-			//fan->pid.myInput = sum / count;
+			fan->pid.myInput = sum / count;
 
 			//max/min
 			if (max > 85)
 				fan->pid.myInput = max;
-			else
-				fan->pid.myInput = min;
+//			else
+//				fan->pid.myInput = min;
 			PID_Compute(&fan->pid);
 		}
 		int pwm = (int)fan->pid.myOutput;
