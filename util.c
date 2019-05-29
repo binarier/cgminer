@@ -4279,7 +4279,7 @@ void cgevent_init(void)
 
         events = json_load_file(opt_event_file, 0, &ev_err);
         if (events == NULL) {
-            applog(LOG_WARNING, "Failed to load events (%s)", ev_err.text);
+            applog(LOG_WARNING, "%s", ev_err.text);
         }
         else {
             if (!json_is_array(events)) {
@@ -4302,7 +4302,8 @@ void cgevent_init(void)
     if (opt_event_file != NULL)
         applog(LOG_NOTICE, "Loaded %zu events", json_array_size(events));
 
-    pthread_create(&cgevent_thread, NULL, cgevent_save_thread, (void*)cgevents);
+    if (pthread_create(&cgevent_thread, NULL, cgevent_save_thread, (void*)cgevents) == 0)
+        pthread_detach(cgevent_thread);
 }
 
 void _cgevent_add(const char *type, int dev_id, const char *message)
