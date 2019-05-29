@@ -7,6 +7,9 @@
 #include "logging.h"
 #include "driver-clover10.h"
 
+#define CLOVER10_FAN_CONTROL_PERIOD_NS (1000000l / opt_clover_fan_pwm_khz)
+
+int opt_clover_fan_pwm_khz = 5;
 
 bool clover_read_board_temp(clover_chain_t *chain, float *temp)
 {

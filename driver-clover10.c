@@ -44,7 +44,7 @@ int opt_clover_power_timeout_s = 30;
 int opt_clover_core_powerup_delay_ms = 1;
 bool opt_clover_dummy_power = false;
 float opt_clover_fan_kp = 20;
-float opt_clover_fan_ki = 1.5;
+float opt_clover_fan_ki = 1;
 float opt_clover_fan_kd = 0.5;
 float opt_clover_fan_min = 10;
 float opt_clover_target_temp = 70;
@@ -396,13 +396,19 @@ static void *core_tuning(void *v)
 	{
 		cgsleep_ms(800);
 
+		//track the least closing core count
+		int min_closed_cores = 999;
+
 		// calc the level bias
 		for (int row=0;row<chain->voltage_levels;row++)
 		{
 			float avg = 0;
+			int level_closed_cores = 0;
 			for (int col=0;col<chain->level_chips;col++)
 			{
-				avg += chain->chips[row * chain->level_chips + col].temp;
+				int i = row * chain->level_chips + col;
+				avg += chain->chips[i].temp;
+				level_closed_cores += chain->chips[i].disabled_core_count;
 			}
 
 			avg /= chain->level_chips;
@@ -410,7 +416,13 @@ static void *core_tuning(void *v)
 			chain->level_bias[row] = (avg - chain->avg_temp) * opt_clover_closing_voltage_bias / 1000;
 			chain->level_bias[row] = MIN(chain->level_bias[row], 0.015);
 			chain->level_bias[row] = MAX(chain->level_bias[row], -0.015);
+
+			if (level_closed_cores < min_closed_cores)
+				min_closed_cores = level_closed_cores;
 		}
+
+		if (min_closed_cores >= 1)
+			chain->tuning_disabling_count--;
 
 		if (chain->tuning_disabling_count > 0)
 		{
@@ -464,6 +476,7 @@ static void *core_tuning(void *v)
 			if (chip->disabled_core_count == 0)
 			{
 				crlog(LOG_WARNING, "no way to enable core for chain %s", chain->name);
+				chain->tuning_disabling_count++;
 				continue;
 			}
 
@@ -758,7 +771,7 @@ static bool clover10_bringup_chain(clover_chain_t *chain, clover_eeprom_t *eepro
 				return false;
 			}
 
-			float thv = opt_clover_level_voltage_start_mv / 1000.0 * 1.1;
+			float thv = opt_clover_level_voltage_start_mv / 1000.0 * 1.05;
 			if (chip->voltage > thv)
 			{
 				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, 0x1);

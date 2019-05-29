@@ -10,9 +10,6 @@
 #define CLOVER10_VMASK_NUM 4
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
 
-#define CLOVER10_WORK_QUEUE_LENGTH 10
-#define CLOVER10_FAN_CONTROL_PERIOD_NS 100000
-
 #define CLOVER10_EEPROM_MAGIC 0x42
 
 #define CLOVER10_DEFAULT_TEMP_OFFSET 262
@@ -180,4 +177,5 @@ extern float opt_clover_closing_voltage_bias;
 extern uint32_t opt_clover_device_mask;
 extern float opt_clover_tuning_factor;
 extern int opt_clover_fan_speed_threshold;
+extern int opt_clover_fan_pwm_khz;
 #endif
