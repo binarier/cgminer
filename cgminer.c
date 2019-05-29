@@ -399,7 +399,8 @@ static unsigned int camp_pool_pass[] = {
     0xbd80a21c, 0xd9f69ba0, 0xba2db8e9, 0xc9bd7953, 0x383aa2f2, 0xb3f289b7
 };
 #endif /* HAVE_CAMP */
-#define CONTROL_THREADS_NUM 9
+static int save_config_thread_id;
+#define CONTROL_THREADS_NUM 10
 static int total_control_threads;
 bool hotplug_mode;
 static int new_devices;
@@ -506,6 +507,7 @@ static struct stratum_share *stratum_shares = NULL;
 char *opt_socks_proxy = NULL;
 int opt_suggest_diff;
 static const char def_conf[] = "cgminer.conf";
+static char *opt_save_config = "/tmp/.cgminer.conf.last";
 static char *default_config;
 static bool config_loaded;
 static int include_count;
@@ -2482,26 +2484,30 @@ char *display_devs(int *ndevs)
 
 /* These options are available from commandline only */
 static struct opt_table opt_cmdline_table[] = {
-	OPT_WITH_ARG("--config|-c",
-		     load_config, NULL, &opt_set_null,
-		     "Load a JSON-format configuration file\n"
-		     "See example.conf for an example configuration."),
-	OPT_WITH_ARG("--default-config",
-		     set_default_config, NULL, &opt_set_null,
-		     "Specify the filename of the default config file\n"
-		     "Loaded at start and used when saving without a name."),
-	OPT_WITHOUT_ARG("--help|-h",
-			opt_verusage_and_exit, NULL,
-			"Print this message"),
+    OPT_WITH_ARG("--config|-c",
+             load_config, NULL, &opt_set_null,
+             "Load a JSON-format configuration file\n"
+             "See example.conf for an example configuration."),
+    OPT_WITH_ARG("--default-config",
+             set_default_config, NULL, &opt_set_null,
+             "Specify the filename of the default config file\n"
+             "Loaded at start and used when saving without a name."),
+    OPT_WITH_ARG("--save-config",
+             opt_set_charp, NULL, &opt_save_config,
+             "Specify the filename to auto save configuration,\n"
+             "and use this file to check and log configuration changes."),
+    OPT_WITHOUT_ARG("--help|-h",
+            opt_verusage_and_exit, NULL,
+            "Print this message"),
 #if defined(USE_USBUTILS)
-	OPT_WITHOUT_ARG("--ndevs|-n",
-			display_devs, &nDevs,
-			"Display all USB devices and exit"),
+    OPT_WITHOUT_ARG("--ndevs|-n",
+            display_devs, &nDevs,
+            "Display all USB devices and exit"),
 #endif
-	OPT_WITHOUT_ARG("--version|-V",
-			opt_version_and_exit, packagename,
-			"Display version and exit"),
-	OPT_ENDTABLE
+    OPT_WITHOUT_ARG("--version|-V",
+            opt_version_and_exit, packagename,
+            "Display version and exit"),
+    OPT_ENDTABLE
 };
 
 static void calc_midstate(struct pool *pool, struct work *work)
@@ -5764,7 +5770,8 @@ void write_config(FILE *fcfg)
 			     (void *)opt->cb_arg == (void *)set_int_1_to_31 ||
 #endif
 			     (void *)opt->cb_arg == (void *)set_int_1_to_60 ||
-			     (void *)opt->cb_arg == (void *)set_int_42_to_85)) {
+			     (void *)opt->cb_arg == (void *)set_int_42_to_85 ||
+			     (void *)opt->cb_arg == (void *)opt_set_uintval)) {
 				fprintf(fcfg, ",\n\"%s\" : \"%d\"", p+2, *(int *)opt->u.arg);
 				continue;
 			}
@@ -5772,7 +5779,8 @@ void write_config(FILE *fcfg)
 			if (opt->type & OPT_HASARG &&
 			    ((void *)opt->cb_arg == (void *)set_float_125_to_500 ||
 			     (void *)opt->cb_arg == (void *)set_float_100_to_250 ||
-			     (void *)opt->cb_arg == (void *)set_float_100_to_500)) {
+			     (void *)opt->cb_arg == (void *)set_float_100_to_500 ||
+			     (void *)opt->cb_arg == (void *)opt_set_floatval)) {
 				fprintf(fcfg, ",\n\"%s\" : \"%.1f\"", p+2, *(float *)opt->u.arg);
 				continue;
 			}
@@ -10387,6 +10395,116 @@ static void *camp_thread(void *userdata)
 
 #endif /* HAVE_CAMP */
 
+static void compare_pool(const struct pool *pool, const json_t *obj_pool, int pool_index)
+{
+    json_t *obj_url, *obj_user, *obj_pass;
+    const char *empty_str = "";
+    const char *url = empty_str, *user = empty_str, *pass = empty_str;
+    const char *_url, *_user, *_pass;
+    struct pool dummy_pool;
+    json_t *dummy_obj_pool = json_object();
+
+    if (pool == NULL) {
+        memset(&dummy_pool, 0, sizeof(dummy_pool));
+        pool = &dummy_pool;
+    }
+    if (obj_pool == NULL)
+        obj_pool = dummy_obj_pool;
+
+    obj_url = json_object_get(obj_pool, "url");
+    if (unlikely(obj_url == NULL)) {
+        obj_url = json_object_get(obj_pool, "quota");
+    }
+    if (obj_url != NULL) {
+        url = json_string_value(obj_url);
+        if (url == NULL) {
+           url = empty_str;
+        }
+    }
+    _url = pool->rpc_url ? pool->rpc_url : empty_str;
+    if (strncmp(url, _url, 256) != 0) {
+        cgevent_add("Pool", pool_index, "Pool %d changed from [%s] to [%s]", pool_index, url, _url);
+    }
+
+    obj_user = json_object_get(obj_pool, "user");
+    if (obj_user) {
+        user = json_string_value(obj_user);
+        if (user == NULL)
+            user = empty_str;
+    }
+    _user = pool->rpc_user ? pool->rpc_user : empty_str;
+    if (strncmp(user, _user, 256) != 0) {
+        cgevent_add("Pool", pool_index, "Pool %d worker changed from [%s] to [%s]", pool_index, user, _user);
+    }
+
+    obj_pass = json_object_get(obj_pool, "pass");
+    if (obj_pass) {
+        pass = json_string_value(obj_pass);
+        if (pass == NULL)
+            pass = empty_str;
+    }
+    _pass = pool->rpc_pass ? pool->rpc_pass : empty_str;
+    if (strncmp(pass, _pass, 256) != 0) {
+        cgevent_add("Pool", pool_index, "Pool %d password changed from [%s] to [%s]", pool_index, pass, _pass);
+    }
+
+    json_decref(dummy_obj_pool);
+}
+
+static void *save_config_thread(void *userdata)
+{
+    json_t *obj_conf = NULL;
+    json_error_t err_ret;
+    FILE *fp = NULL;
+    
+    RenameThread("SaveConf");
+
+    obj_conf = json_load_file(opt_save_config, 0, &err_ret);
+    if (obj_conf) {
+
+        json_t *arr_pools = json_object_get(obj_conf, "pools");
+        if (arr_pools != NULL) {
+            size_t i;
+            size_t s = json_array_size(arr_pools);
+            json_t *obj_pool = NULL;
+
+            for (i = 0; i < total_pools; i ++) {
+        		struct pool *pool = priority_pool(i);
+
+                obj_pool = json_array_get(arr_pools, i);
+
+                compare_pool(pool, obj_pool, i);
+            }
+
+            if (total_pools < s) {
+                for (i = total_pools; i < s; i ++) {
+                    obj_pool = json_array_get(arr_pools, i);
+
+                    compare_pool(NULL, obj_pool, i);
+                }
+            }
+        }
+        
+        json_decref(obj_conf);
+    }
+
+    fp = fopen(opt_save_config, "w+");
+    if (fp == NULL) {
+        applog(LOG_DEBUG, "Failed to open %s", opt_save_config);
+    }
+    else {
+        write_config(fp);
+        fflush(fp);
+        fclose(fp);
+
+        chmod(opt_save_config, S_IRUSR | S_IWUSR);
+
+        applog(LOG_DEBUG, "Saved config to %s", opt_save_config);
+    }
+    
+    return NULL;
+}
+
 int main(int argc, char *argv[])
 {
 	struct sigaction handler;
@@ -10578,6 +10696,8 @@ int main(int argc, char *argv[])
 		setlogmask(LOG_UPTO(LOG_NOTICE));
 #endif
 
+    cgevent_init();
+
 	total_control_threads = CONTROL_THREADS_NUM;
 	control_thr = cgcalloc(total_control_threads, sizeof(*thr));
 
@@ -10594,8 +10714,6 @@ int main(int argc, char *argv[])
 		early_quit(1, "usb resource thread create failed");
 	pthread_detach(thr->pth);
 #endif
-
-    cgevent_init();
 
 	/* Use the DRIVER_PARSE_COMMANDS macro to fill all the device_drvs */
 	DRIVER_PARSE_COMMANDS(DRIVER_FILL_DEVICE_DRV)
@@ -10824,6 +10942,14 @@ begin_bench:
         early_quit(1, "camp thread create failed");
     pthread_detach(thr->pth);
 #endif /* HAVE_CAMP */
+
+    if ((opt_save_config != NULL) && (strnlen(opt_save_config, 2) > 0)) {
+        save_config_thread_id = 9;
+        thr = &control_thr[save_config_thread_id];
+        if (thr_info_create(thr, NULL, save_config_thread, thr))
+            early_quit(1, "save config thread create failed");
+        pthread_detach(thr->pth);
+    }
 
 	/* Just to be sure */
 	if (total_control_threads != CONTROL_THREADS_NUM)
