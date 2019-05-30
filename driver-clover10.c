@@ -48,15 +48,15 @@ float opt_clover_fan_ki = 1;
 float opt_clover_fan_kd = 0.5;
 float opt_clover_fan_min = 10;
 float opt_clover_target_temp = 70;
-int opt_clover_fan_control_interval_ms = 200;
+int opt_clover_fan_control_interval_ms = 100;
 int opt_clover_fan_speed_threshold = 100; /* rpm */
 int opt_clover_fan_error_max_ms = 5000;
 int opt_clover_fan_speed_sample_interval_ms = 1000;
 char *opt_clover_status = NULL;
-int opt_clover_voltage_sample_interval_us = 10000;
-float opt_clover_voltage_p = 35;
-float opt_clover_voltage_i = 3;
-float opt_clover_voltage_d = 1;
+int opt_clover_voltage_sample_interval_ms = 3;
+float opt_clover_voltage_p = 60;
+float opt_clover_voltage_i = 6;
+float opt_clover_voltage_d = 0.3;
 bool opt_clover_update_eeprom = false;
 float opt_clover_odd_level_adc_bias_mv = 3;
 float opt_clover_even_level_adc_bias_mv = 1.2;
@@ -260,7 +260,7 @@ static void *voltage_control(void *v)
 	// low limit is the ideal output voltage
 	PID_SetOutputLimits(&chain->voltage_pid, 10000, opt_clover_level_voltage_start_mv * opt_clover_voltage_levels);
 	PID_SetMode(&chain->voltage_pid, PID_Mode_Automatic);
-	PID_SetSampleTime(&chain->voltage_pid, opt_clover_voltage_sample_interval_us);
+	PID_SetSampleTime(&chain->voltage_pid, opt_clover_voltage_sample_interval_ms * chain->chip_count);
 	chain->voltage_pid.mySetpoint = opt_clover_level_voltage_start_mv;
 	chain->voltage_pid.ITerm = opt_clover_level_voltage_start_mv * opt_clover_voltage_levels;
 	uint32_t last_output = 0;
@@ -269,8 +269,6 @@ static void *voltage_control(void *v)
 	cgtime(&last);
 	while (chain->enabled)
 	{
-		usleep(opt_clover_voltage_sample_interval_us);
-
 		pthread_mutex_lock(&chain->voltage_running_mutex);
 
 		float sum = 0;
@@ -282,6 +280,7 @@ static void *voltage_control(void *v)
 			for (int col = 0;col<chain->level_chips;col++)
 			{
 				int i = row * chain->level_chips + col;
+				cgsleep_ms(opt_clover_voltage_sample_interval_ms);
 				if (!clover_get_voltage(chain->spi_fd, chain->chips[i].id, &chain->chips[i].voltage, 1))
 				{
 					applog(LOG_ERR, "read voltage of chip %s failed", chain->chips[i].name);
@@ -627,16 +626,11 @@ static void *fan_control(void *argv)
 			for (int j=0;j<chain->chip_count;j++)
 			{
 				clover_chip_t *chip = &chain->chips[j];
-				if (!clover_get_temp(chain->spi_fd, chip->id, &chip->temp, chip->temp_offset, 1))
-				{
-					applog(LOG_WARNING, "[fan-%d] get temp of chip %s.%s failed", fan->id, chain->name, chip->name);
-				}
-				else
+				if (chip->temp > -30 && chip->temp < 100)
 				{
 					chain_temp += chip->temp;
 					chain_count++;
 				}
-				cgsleep_us(100);
 			}
 
 			if (chain_count)
@@ -656,11 +650,8 @@ static void *fan_control(void *argv)
 			//avg
 			fan->pid.myInput = sum / count;
 
-			//max/min
 			if (max > 85)
 				fan->pid.myInput = max;
-//			else
-//				fan->pid.myInput = min;
 			PID_Compute(&fan->pid);
 		}
 		int pwm = (int)fan->pid.myOutput;
@@ -1114,14 +1105,16 @@ bool clover10_thread_init(struct thr_info *thr)
 	}
 
 	applog(LOG_WARNING, "Preheating for chain %s, waiting for target temp %.0f C", chain->name, opt_clover_target_temp);
-	while (chain->avg_temp < opt_clover_target_temp)
-	{
-		cgsleep_ms(100);
-	}
+//	while (chain->avg_temp < opt_clover_target_temp)
+//	{
+//		cgsleep_ms(100);
+//	}
+
+	chain->preheating = true;
+
 	pthread_create(&chain->tuning_core_thread, NULL, core_tuning, chain);
 	pthread_create(&chain->tuning_global_thread, NULL, global_tuning, chain);
 
-	zero_stats();
 	return true;
 }
 
@@ -1140,6 +1133,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		return 0;
 
 	uint8_t j;
+	float sum_temp = 0;
 	for (j=0; j<chain->chip_count; j++)
 	{
 		int32_t nonces = 0;
@@ -1155,6 +1149,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 			return 0;
 		}
 		chip->temp = temp_raw - chip->temp_offset;
+		sum_temp += chip->temp;
 
 		for (i=0; i<chip->txfifo; i++)
 		{
@@ -1273,6 +1268,13 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		}
 		hashes += ((int64_t)nonces << 32) * chip->device_diff;
 	}
+	chain->avg_temp = sum_temp / chain->chip_count;
+	if (chain->avg_temp > opt_clover_target_temp)
+	{
+		if (chain->preheating)
+			zero_stats();
+		chain->preheating = false;
+	}
 	cgsleep_ms(10);
 
 	return hashes;
@@ -1286,6 +1288,9 @@ static bool clover10_queue_full(struct cgpu_info *cgpu)
 		applog(LOG_ERR, "shutdown");
 		return true;
 	}
+
+	if (chain->preheating)
+		return true;
 
 	while (42)
 	{

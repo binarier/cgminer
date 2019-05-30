@@ -116,6 +116,7 @@ struct _clover_chain
 	pthread_t tuning_global_thread;
 	float level_voltages[100];
 	float level_bias[100];	//level voltage bias for tuning
+	bool preheating;	//chain preheating and prevent from sending work
 
 	//sensors and control
 	float avg_voltage_mv;
@@ -170,7 +171,7 @@ extern int opt_clover_level_voltage_start_mv;
 extern float opt_clover_voltage_p;
 extern float opt_clover_voltage_i;
 extern float opt_clover_voltage_d;
-extern int opt_clover_voltage_sample_interval_us;
+extern int opt_clover_voltage_sample_interval_ms;
 extern float opt_clover_freq_bias;
 extern float opt_clover_target_temp;
 extern bool opt_clover_update_eeprom;
