@@ -25,6 +25,7 @@ typedef struct _clover_chain clover_chain_t;
 typedef struct _clover_fan_control_t
 {
 	int id;
+	bool soft_pwm;
 	int pwm_gpio;
 
 	clover_chain_t *chains[10];
@@ -34,7 +35,7 @@ typedef struct _clover_fan_control_t
 
 	PidType pid;
 
-	bool reversed_polarity;
+	bool inversed_polarity;
 
 	bool exit;
 
@@ -143,7 +144,9 @@ bool clover_eeprom_read(clover_chain_t *chain, clover_eeprom_t *eeprom);
 bool clover_eeprom_write(clover_chain_t *chain, clover_eeprom_t *eeprom);
 bool clover_fan_percent(clover_fan_control_t *fan, float percent);
 bool clover_soft_pwm_init(int gpio);
-bool clover_soft_pwm_set(int gpio, int duty_cycle_ns);
+bool clover_soft_pwm_set(int gpio, float duty_cycle_percent);
+bool clover_hard_pwm_init(int pwm);
+bool clover_hard_pwm_set(int pwm,  float duty_cycle_percent);
 bool clover_fan_speed_get(uint64_t *fan_speed, int fan_count);
 
 //option variables

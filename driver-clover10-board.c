@@ -9,7 +9,7 @@
 
 #define CLOVER10_FAN_CONTROL_PERIOD_NS (1000000l / opt_clover_fan_pwm_khz)
 
-int opt_clover_fan_pwm_khz = 5;
+int opt_clover_fan_pwm_khz = 25;
 
 bool clover_read_board_temp(clover_chain_t *chain, float *temp)
 {
@@ -101,11 +101,14 @@ bool clover_eeprom_write(clover_chain_t *chain, clover_eeprom_t *eeprom)
 
 bool clover_fan_percent(clover_fan_control_t *fan, float percent)
 {
-	int duty_cycle_ns = percent / 100 * CLOVER10_FAN_CONTROL_PERIOD_NS;
-	if (fan->reversed_polarity)
-		duty_cycle_ns = CLOVER10_FAN_CONTROL_PERIOD_NS - duty_cycle_ns;
-	return clover_soft_pwm_set(fan->pwm_gpio, duty_cycle_ns);
+	float p = percent;
+	if (fan->inversed_polarity)
+		p = 100 - p;
+	return fan->soft_pwm ?
+		clover_soft_pwm_set(fan->pwm_gpio, p):
+		clover_hard_pwm_set(fan->pwm_gpio, p);
 }
+
 
 bool clover_soft_pwm_init(int gpio)
 {
@@ -129,15 +132,58 @@ bool clover_soft_pwm_init(int gpio)
 	return true;
 }
 
-bool clover_soft_pwm_set(int gpio, int duty_cycle_ns)
+bool clover_soft_pwm_set(int gpio, float duty_cycle_percent)
 {
 	char buf[200], val[100];
+	int duty_cycle_ns = duty_cycle_percent / 100 * CLOVER10_FAN_CONTROL_PERIOD_NS;
 	sprintf(buf, "/sys/class/soft_pwm/pwm-%d/duty_cycle_ns", gpio);
 	sprintf(val, "%d", duty_cycle_ns);
 	if (!echofile(buf, val))
 		return false;
 	return true;
 }
+
+bool clover_hard_pwm_init(int pwm)
+{
+	char buf[200], val[100];
+	sprintf(buf, "/sys/class/pwm/pwm%d", pwm);
+	if (access(buf, F_OK))
+	{
+		//export hard pwm
+		sprintf(buf, "%d", pwm);
+		if (!echofile("/sys/class/pwm/pwmchip0/export", buf))
+			return false;
+		usleep(100 * 1000);
+	}
+	sprintf(buf, "/sys/class/pwm/pwm%d/polarity", pwm);
+	if (!echofile(buf, "normal"))
+		return false;
+
+	sprintf(buf, "/sys/class/pwm/pwm%d/period", pwm);
+	sprintf(val, "%d", CLOVER10_FAN_CONTROL_PERIOD_NS);
+	if (!echofile(buf, val))
+		return false;
+	sprintf(buf, "/sys/class/pwm/pwm%d/duty_cycle", pwm);
+	if (!echofile(buf, "0"))
+		return false;
+	sprintf(buf, "/sys/class/pwm/pwm%d/enable", pwm);
+	if (!echofile(buf, "1"))
+		return false;
+	return true;
+}
+
+bool clover_hard_pwm_set(int pwm, float duty_cycle_percent)
+{
+	char buf[200], val[100];
+	int duty_cycle_ns = duty_cycle_percent / 100 * CLOVER10_FAN_CONTROL_PERIOD_NS;
+
+	sprintf(buf, "/sys/class/pwm/pwm%d/duty_cycle", pwm);
+	sprintf(val, "%d", duty_cycle_ns);
+	if (!echofile(buf, val))
+		return false;
+	return true;
+}
+
 
 bool clover_fan_speed_get(uint64_t *fan_speed, int fan_count)
 {
