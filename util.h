@@ -208,14 +208,14 @@ extern struct cgevents_s *cgevents;
 
 void cgevent_init(void);
 
-#define cgevent_add(_type, _id, _fmt, ...) do { \
+#define cgevent_add(_prio, _fmt, ...) do { \
 	if (cgevents != NULL) { \
 		char tmp43[256]; \
 		snprintf(tmp43, sizeof(tmp43), _fmt, ##__VA_ARGS__); \
-		_cgevent_add(_type, _id, tmp43); \
+		_cgevent_add(_prio, tmp43); \
 	} \
 } while (0)
 
-void _cgevent_add(const char *type, int dev_id, const char *message);
+void _cgevent_add(int prio, const char *message);
 
 #endif /* __UTIL_H__ */

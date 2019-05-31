@@ -4256,7 +4256,7 @@ static void *cgevent_save_thread(void *arg)
             cgevents->save_flag = 0;
         }
 
-        cgsleep_ms(10000);
+        cgsleep_ms(1000);
     }
     return NULL;
 }
@@ -4306,15 +4306,13 @@ void cgevent_init(void)
         pthread_detach(cgevent_thread);
 }
 
-void _cgevent_add(const char *type, int dev_id, const char *message)
+void _cgevent_add(int prio, const char *message)
 {
     json_t *ev_obj;
     size_t s;
     struct timeval tv = {0, 0};
     
     if (cgevents == NULL)
-        return;
-    if (type == NULL)
         return;
     if (message == NULL)
         return;
@@ -4325,8 +4323,7 @@ void _cgevent_add(const char *type, int dev_id, const char *message)
     if (!ev_obj)
         return;
 
-    json_object_set_new(ev_obj, "type", json_string(type));
-    json_object_set_new(ev_obj, "id", json_integer(dev_id));
+    json_object_set_new(ev_obj, "prio", json_integer(prio));
     cgtime(&tv);
     json_object_set_new(ev_obj, "time", json_integer(tv.tv_sec));
     json_object_set_new(ev_obj, "elapsed", json_integer((int)total_secs));

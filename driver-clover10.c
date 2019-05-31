@@ -174,7 +174,7 @@ static void clover10_shutdown_chains_and_fanctrl(clover_fan_control_t *fan)
 		{
 			clover10_shutdown_chain(chain);
 
-            cgevent_add("Fan", fan->id, "Chain %s shutdown due to fan-%d error", chain->name, fan->id);
+            cgevent_add(LOG_ERR, "Chain %s shutdown due to fan-%d error", chain->name, fan->id);
 		}
 	}
 
@@ -949,7 +949,7 @@ static void clover10_detect(bool hotplug)
 		{
 			applog(LOG_ERR, "chain %s: fan speed is low, skip the chain.", chain->name);
 
-            cgevent_add("Fan", chain->fan->id, "Chain %s disabled due to fan-%d error", chain->name, chain->fan->id);
+            cgevent_add(LOG_ERR, "Chain %s disabled due to fan-%d error", chain->name, chain->fan->id);
 			continue;
 		}
 
