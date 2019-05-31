@@ -4189,8 +4189,8 @@ static void minerevents(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __
 	struct api_data *root = NULL;
 	bool io_open;
     int index;
-    json_t *ev_obj, *ev_type, *ev_id, *ev_time, *ev_elapsed, *ev_msg;
-    int id, elapsed;
+    json_t *ev_obj, *ev_prio, *ev_time, *ev_elapsed, *ev_msg;
+    int prio, elapsed;
     time_t time;
     const char *msg = NULL;
     const char *type = NULL;
@@ -4209,19 +4209,11 @@ static void minerevents(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __
     mutex_lock(&cgevents->lock);
 
     json_array_foreach(cgevents->events, index, ev_obj) {
-        ev_type = json_object_get(ev_obj, "type");
-        if (!ev_type)
+        ev_prio = json_object_get(ev_obj, "prio");
+        if (!ev_prio)
             break;
-        type = json_string_value(ev_type);
-        if (!type)
-            break;
-        root = api_add_const(root, "Type", type, false);
-        
-        ev_id = json_object_get(ev_obj, "id");
-        if (!ev_id)
-            break;
-        id = json_integer_value(ev_id);
-        root = api_add_int(root, "ID", &id, false);
+        prio = json_integer_value(ev_prio);
+        root = api_add_int(root, "Prio", &prio, false);
 
         ev_time = json_object_get(ev_obj, "time");
         if (!ev_time)

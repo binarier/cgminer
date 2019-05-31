@@ -10426,7 +10426,7 @@ static void compare_pool(const struct pool *pool, const json_t *obj_pool, int po
     }
     _url = pool->rpc_url ? pool->rpc_url : empty_str;
     if (strncmp(url, _url, 256) != 0) {
-        cgevent_add("Pool", pool_index, "Pool %d changed from [%s] to [%s]", pool_index, url, _url);
+        cgevent_add(LOG_NOTICE, "Pool %d changed from [%s] to [%s]", pool_index, url, _url);
     }
 
     obj_user = json_object_get(obj_pool, "user");
@@ -10437,7 +10437,7 @@ static void compare_pool(const struct pool *pool, const json_t *obj_pool, int po
     }
     _user = pool->rpc_user ? pool->rpc_user : empty_str;
     if (strncmp(user, _user, 256) != 0) {
-        cgevent_add("Pool", pool_index, "Pool %d worker changed from [%s] to [%s]", pool_index, user, _user);
+        cgevent_add(LOG_NOTICE, "Pool %d worker changed from [%s] to [%s]", pool_index, user, _user);
     }
 
     obj_pass = json_object_get(obj_pool, "pass");
@@ -10448,7 +10448,7 @@ static void compare_pool(const struct pool *pool, const json_t *obj_pool, int po
     }
     _pass = pool->rpc_pass ? pool->rpc_pass : empty_str;
     if (strncmp(pass, _pass, 256) != 0) {
-        cgevent_add("Pool", pool_index, "Pool %d password changed from [%s] to [%s]", pool_index, pass, _pass);
+        cgevent_add(LOG_NOTICE, "Pool %d password changed from [%s] to [%s]", pool_index, pass, _pass);
     }
 
     json_decref(dummy_obj_pool);
@@ -10965,7 +10965,7 @@ begin_bench:
 		"STATUS=Started");
 #endif
 
-    cgevent_add("Miner", 0, "Mining started");
+    cgevent_add(LOG_INFO, "Mining started");
 
     /* Once everything is set up, main() becomes the getwork scheduler */
 	while (42) {
