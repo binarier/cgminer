@@ -1269,7 +1269,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		hashes += ((int64_t)nonces << 32) * chip->device_diff;
 	}
 	chain->avg_temp = sum_temp / chain->chip_count;
-	if (chain->avg_temp > opt_clover_target_temp)
+	if (chain->avg_temp > opt_clover_target_temp - 15)
 	{
 		if (chain->preheating)
 			zero_stats();
