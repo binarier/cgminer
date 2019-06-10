@@ -36,12 +36,12 @@ int opt_clover_pool_interval_ms = 100;
 int opt_clover_device_freq = 500;
 float opt_clover_freq_bias = 0;		// greatest freq diff / target freq
 bool opt_clover_dump_work = false;
-int opt_clover_voltage_levels = 35;
+int opt_clover_voltage_levels = 36;
 int opt_clover_level_chips = 3;
 int opt_clover_level_voltage_mv = 325;
 int opt_clover_level_voltage_start_mv = 430;
 int opt_clover_power_timeout_s = 30;
-int opt_clover_core_powerup_delay_ms = 1;
+int opt_clover_core_powerup_delay_ms = 2;
 bool opt_clover_dummy_power = false;
 float opt_clover_fan_kp = 20;
 float opt_clover_fan_ki = 1;
@@ -53,10 +53,10 @@ int opt_clover_fan_speed_threshold = 100; /* rpm */
 int opt_clover_fan_error_max_ms = 5000;
 int opt_clover_fan_speed_sample_interval_ms = 1000;
 char *opt_clover_status = NULL;
-int opt_clover_voltage_sample_interval_ms = 1;
-float opt_clover_voltage_p = 35;
+int opt_clover_voltage_sample_interval_ms = 200;
+float opt_clover_voltage_p = 20;
 float opt_clover_voltage_i = 5;
-float opt_clover_voltage_d = 0.1;
+float opt_clover_voltage_d = 0.5;
 bool opt_clover_update_eeprom = false;
 float opt_clover_odd_level_adc_bias_mv = 3;
 float opt_clover_even_level_adc_bias_mv = 1.2;
@@ -86,9 +86,9 @@ static clover_fan_control_t clover10_fans[] = {
 #ifndef USE_CLOVER_FPGA
 static clover_chain_t clover10_chains[] = {
 									//PG?                       PE?
-		{.name = "1",  .gpio_reset = 32 * 6 + 0, .gpio_plug = 32 * 4 + 1,		.spi_bus = 1,	.spi_cs = 0, .i2c_bus = 1, .power_channel = 2, .led = "hash_led0", .fan = &clover10_fans[0], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
+		{.name = "1",  .gpio_reset = 32 * 6 + 0, .gpio_plug = 32 * 4 + 1,		.spi_bus = 1,	.spi_cs = 0, .i2c_bus = 1, .power_channel = 0, .led = "hash_led0", .fan = &clover10_fans[0], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
 		{.name = "2",  .gpio_reset = 32 * 6 + 1, .gpio_plug = 32 * 4 + 3,       .spi_bus = 1,	.spi_cs = 1, .i2c_bus = 1, .power_channel = 1, .led = "hash_led1", .fan = &clover10_fans[0], .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
-		{.name = "3",  .gpio_reset = 32 * 6 + 2, .gpio_plug = 32 * 4 + 5,		.spi_bus = 1,	.spi_cs = 2, .i2c_bus = 1, .power_channel = 0, .led = "hash_led2", .fan = &clover10_fans[0], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
+		{.name = "3",  .gpio_reset = 32 * 6 + 2, .gpio_plug = 32 * 4 + 5,		.spi_bus = 1,	.spi_cs = 2, .i2c_bus = 1, .power_channel = 2, .led = "hash_led2", .fan = &clover10_fans[0], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
 //		{.name = "4",  .gpio_reset = 32 * 6 + 3, .gpio_plug = 32 * 4 + 7,       .spi_bus = 1,	.spi_cs = 3, .i2c_bus = 2, .power_channel = 2, .led = "hash_led3", .fan = &clover10_fans[1], .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
 //		{.name = "5",  .gpio_reset = 32 * 6 + 4, .gpio_plug = 32 * 4 + 9,       .spi_bus = 1,	.spi_cs = 4, .i2c_bus = 2, .power_channel = 1, .led = "hash_led4", .fan = &clover10_fans[1], .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
 //		{.name = "6",  .gpio_reset = 32 * 6 + 5, .gpio_plug = 32 * 4 + 11,      .spi_bus = 1,	.spi_cs = 5, .i2c_bus = 2, .power_channel = 0, .led = "hash_led5", .fan = &clover10_fans[1], .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
@@ -260,7 +260,7 @@ static void *voltage_control(void *v)
 	// low limit is the ideal output voltage
 	PID_SetOutputLimits(&chain->voltage_pid, 10000, opt_clover_level_voltage_start_mv * opt_clover_voltage_levels);
 	PID_SetMode(&chain->voltage_pid, PID_Mode_Automatic);
-	PID_SetSampleTime(&chain->voltage_pid, opt_clover_voltage_sample_interval_ms * chain->chip_count);
+	PID_SetSampleTime(&chain->voltage_pid, opt_clover_voltage_sample_interval_ms);
 	chain->voltage_pid.mySetpoint = opt_clover_level_voltage_start_mv;
 	chain->voltage_pid.ITerm = opt_clover_level_voltage_start_mv * opt_clover_voltage_levels;
 	uint32_t last_output = 0;
@@ -269,8 +269,6 @@ static void *voltage_control(void *v)
 	cgtime(&last);
 	while (chain->enabled)
 	{
-		pthread_mutex_lock(&chain->voltage_running_mutex);
-
 		float sum = 0;
 		int count = 0;
 		for (int row = 0;row<chain->voltage_levels;row++)
@@ -280,19 +278,17 @@ static void *voltage_control(void *v)
 			for (int col = 0;col<chain->level_chips;col++)
 			{
 				int i = row * chain->level_chips + col;
-				cgsleep_ms(opt_clover_voltage_sample_interval_ms);
-				if (!clover_get_voltage(chain->spi_fd, chain->chips[i].id, &chain->chips[i].voltage, 1))
-				{
-					applog(LOG_ERR, "read voltage of chip %s failed", chain->chips[i].name);
-					chain->chips[i].voltage = -1;
+
+				if (chain->chips[i].voltage == 0)
 					continue;
-				}
-				if (row % 2)
-					chain->chips[i].voltage += opt_clover_odd_level_adc_bias_mv / 1000;
-				else
-					chain->chips[i].voltage += opt_clover_even_level_adc_bias_mv / 1000;
 
 				level_sum += chain->chips[i].voltage;
+
+				if (row % 2)
+					level_sum += opt_clover_odd_level_adc_bias_mv / 1000;
+				else
+					level_sum += opt_clover_even_level_adc_bias_mv / 1000;
+
 				level_count++;
 			}
 
@@ -309,26 +305,25 @@ static void *voltage_control(void *v)
 			chain->avg_voltage_mv = sum * 1000 / count;
 			chain->voltage_pid.myInput = chain->avg_voltage_mv;
 			PID_Compute(&chain->voltage_pid);
+
+			uint32_t output = chain->voltage_pid.myOutput;
+			output /= 10;
+			output *= 10;
+
+			cgtime(&now);
+
+			if (tdiff(&now, &last) > opt_clover_power_timeout_s / 2 ||  last_output != output)
+			{
+				chain->power->set_voltage(chain->power, output);
+//				if (c++ % 40 == 0)
+//					crlog(LOG_WARNING, "[%s]input:%.1f mV target: %.1f mV output:%.1f mV", chain->name, chain->voltage_pid.myInput, chain->voltage_pid.mySetpoint, chain->voltage_pid.myOutput);
+				last_output = output;
+
+				cgtime(&last);
+			}
 		}
 
-
-		uint32_t output = chain->voltage_pid.myOutput;
-		output /= 3;
-		output *= 3;
-
-		cgtime(&now);
-
-		if (tdiff(&now, &last) > opt_clover_power_timeout_s / 2 ||  last_output != output)
-		{
-			chain->power->set_voltage(chain->power, output);
-			if (c++ % 40 == 0)
-				crlog(LOG_INFO, "[%s]input:%.1f mV target: %.1f mV output:%.1f mV", chain->name, chain->voltage_pid.myInput, chain->voltage_pid.mySetpoint, chain->voltage_pid.myOutput);
-			last_output = output;
-
-			cgtime(&last);
-		}
-		pthread_mutex_unlock(&chain->voltage_running_mutex);
-
+		cgsleep_ms(opt_clover_voltage_sample_interval_ms);
 	}
 	return NULL;
 }
@@ -779,7 +774,7 @@ static bool clover10_bringup_chain(clover_chain_t *chain, clover_eeprom_t *eepro
 
 			chip->enabled = true;
 			applog(LOG_WARNING, "setup finished:%s.%d", chain->name, chip->id);
-			cgsleep_ms(1);
+			cgsleep_ms(10);
 		}
 	}
 
@@ -1037,19 +1032,21 @@ bool clover10_thread_init(struct thr_info *thr)
 	struct cgpu_info *cgpu = thr->cgpu;
 	clover_chain_t *chain = cgpu->device_data;
 
-	pthread_mutex_init(&chain->voltage_running_mutex, NULL);
-
 	chain->power->set_timeout(chain->power, opt_clover_power_timeout_s);
 
-	pthread_create(&chain->voltage_thread, NULL, voltage_control, chain);
-	usleep(3000 * 1000);
+	cgsleep_ms(10);//TODO add mutex to power
 
-//	PID_SetOutputLimits(&chain->voltage_pid, 11000, 14000);
+	pthread_create(&chain->voltage_thread, NULL, voltage_control, chain);
+//	usleep(3000 * 1000);
 
 	applog(LOG_WARNING, "[%s]boosting power, opening %d quad-cores with interval of %d ms...", chain->name, CLOVER_CORES_PER_CHIP, opt_clover_core_powerup_delay_ms);
 	uint64_t mask = 0;
-	float voltage = opt_clover_level_voltage_start_mv;
-	float step = ((float)opt_clover_level_voltage_start_mv - opt_clover_level_voltage_mv) / CLOVER_CORES_PER_CHIP;
+	float gap = opt_clover_level_voltage_start_mv - opt_clover_level_voltage_mv;
+	float voltage = opt_clover_level_voltage_start_mv - gap / 2;
+	float step = gap / 2 / CLOVER_CORES_PER_CHIP;
+
+	cgsleep_ms(500);
+
 	for (int i = 0;i<CLOVER_CORES_PER_CHIP;i++)
 	{
 		mask <<= 1 ;
@@ -1082,6 +1079,12 @@ bool clover10_thread_init(struct thr_info *thr)
 					applog(LOG_WARNING, "[%s.%s] set coresfailed, ignored",chain->name, chip->name);
 					continue;
 				}
+				if (!clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 1))
+				{
+					applog(LOG_WARNING, "[%s.%s] get voltage failed, ignored",chain->name, chip->name);
+					continue;
+				}
+
 				if (opt_clover_core_powerup_delay_ms > 0)
 					cgsleep_ms(opt_clover_core_powerup_delay_ms);
 			}
@@ -1111,6 +1114,8 @@ bool clover10_thread_init(struct thr_info *thr)
 //	}
 
 	chain->preheating = true;
+
+	PID_SetTunings(&chain->voltage_pid, opt_clover_voltage_p, opt_clover_voltage_i, opt_clover_voltage_d);
 
 	pthread_create(&chain->tuning_core_thread, NULL, core_tuning, chain);
 	pthread_create(&chain->tuning_global_thread, NULL, global_tuning, chain);
@@ -1142,11 +1147,18 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		if (!chip->enabled)
 			continue;
 
+		if (!clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 1))
+		{
+			applog(LOG_WARNING, "[%s.%s] get voltage failed, ignored",chain->name, chip->name);
+			chip->voltage = 0;
+		}
+
 		int temp_raw;
 		if (!clover_update_fifo_status2(chain->spi_fd, chip->id, &chip->rxfifo, &chip->txfifo, &temp_raw))
 		{
 			applog(LOG_ERR, "update status for chip %s failed", chip->name);
-			return 0;
+			chip->temp = 0;
+			continue;
 		}
 		chip->temp = temp_raw - chip->temp_offset;
 		sum_temp += chip->temp;

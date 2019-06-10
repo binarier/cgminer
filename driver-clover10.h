@@ -6,7 +6,7 @@
 #include "PID_v1.h"
 
 #define CLOVER10_PENDING_WORKS 40
-#define CLOVER10_CHAIN_CHIPS 105
+#define CLOVER10_CHAIN_CHIPS 108
 #define CLOVER10_VMASK_NUM 4
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
 
@@ -109,7 +109,6 @@ struct _clover_chain
 	pthread_t sensors_n_control_thread;
 	uint8_t last_sendwork_chip;	//for round-robin
 	PidType voltage_pid;
-	pthread_mutex_t voltage_running_mutex;
 	pthread_t status_thread;
 	pthread_t voltage_thread;
 	pthread_t tuning_core_thread;
