@@ -657,7 +657,7 @@ static void *fan_control(void *argv)
 
 		if (temp != last_tmp || pwm != last_pwm)
 		{
-			if (c++ % 10 == 0)
+			if (c++ % 50 == 0)
 				applog(LOG_WARNING, "[fan-%d]: %s tmp:%d, pwm:%d%%", fan->id, temp > 95 ?"OVERHEAT":"",  temp, pwm);
 			last_tmp = temp;
 			last_pwm = pwm;
