@@ -6,11 +6,16 @@
 #include "PID_v1.h"
 
 #define CLOVER10_PENDING_WORKS 40
-#define CLOVER10_CHAIN_CHIPS 108
+#define CLOVER10_MAX_CHAIN_CHIPS 128
 #define CLOVER10_VMASK_NUM 4
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
 
 #define CLOVER10_EEPROM_MAGIC 0x42
+//version [7:4] major
+//version [3:0] minor
+#define CLOVER10_EEPROM_VERSION_C10 0x00
+
+#define CLOVER10_EEPROM_VERSION CLOVER10_EEPROM_VERSION_C10
 
 #define CLOVER10_DEFAULT_TEMP_OFFSET 262
 
@@ -18,6 +23,8 @@
 #define CLOVER10_CHAIN_TUNING_NONCES 8000
 
 #define CLOVER10_FAN_PER_FANCTRL 2
+
+
 
 struct _clover_chain_t;
 typedef struct _clover_chain clover_chain_t;
@@ -134,8 +141,8 @@ typedef struct
 {
 	uint8_t magic;
 	uint8_t version;
-	uint8_t temp_offsets[CLOVER10_CHAIN_CHIPS];
-	uint8_t reserved[256 - 2 - CLOVER10_CHAIN_CHIPS - 1];
+	uint8_t temp_offsets[CLOVER10_MAX_CHAIN_CHIPS];
+	uint8_t reserved[256 - 2 - CLOVER10_MAX_CHAIN_CHIPS - 1];
 	uint8_t crc8;
 }clover_eeprom_t;
 

@@ -91,7 +91,7 @@ bool clover_eeprom_write(clover_chain_t *chain, clover_eeprom_t *eeprom)
 	char buf[200];
 	sprintf(buf, "/sys/bus/i2c/devices/%d-%04x/eeprom", chain->i2c_bus, chain->eeprom_addr);
 	eeprom->magic = CLOVER10_EEPROM_MAGIC;
-	eeprom->version = 0;	//TODO add
+	eeprom->version = CLOVER10_EEPROM_VERSION;
 	eeprom->crc8 = crcFast((unsigned char *)eeprom, sizeof(*eeprom)-1);
 
 	if (!file_writeall(buf, (char *)eeprom, sizeof(*eeprom)))

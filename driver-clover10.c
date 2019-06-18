@@ -924,7 +924,7 @@ static void clover10_detect(bool hotplug)
 		clover_eeprom_t eeprom = {0};
 		if (opt_clover_update_eeprom||!clover_eeprom_read(chain, &eeprom))
 		{
-			applog(LOG_INFO, "updating eeprom of chain %s", chain->name);
+			applog(LOG_WARNING, "updating eeprom of chain %s", chain->name);
 			opt_clover_update_eeprom = true;
 
 			memset(&eeprom, 0, sizeof(eeprom));
@@ -935,9 +935,15 @@ static void clover10_detect(bool hotplug)
 				continue;
 			}
 		}
+		else if (eeprom.magic != CLOVER10_EEPROM_MAGIC || (eeprom.version & 0xf0) != (CLOVER10_EEPROM_VERSION & 0xf0))
+		{
+			applog(LOG_ERR, "eeprom info mismatch, chain %s skipped. magic:0x%02x/0x%02x, version:0x%02x/0x%02x", chain->name, eeprom.magic, CLOVER10_EEPROM_MAGIC, eeprom.version, CLOVER10_EEPROM_VERSION);
+			applog(LOG_ERR, "run cgminer again with --clover-update-eeprom to force overwrite eeprom");
+			continue;
+		}
 		else
 		{
-			applog(LOG_WARNING, "eeprom read successfully for chain %s", chain->name);
+			applog(LOG_WARNING, "eeprom read successfully for chain %s, hardware version %d.%d", chain->name, eeprom.version >> 4, eeprom.version & 0xf);
 		}
 
 		if (fan_speed_is_low(chain->fan))
