@@ -67,6 +67,7 @@ uint32_t opt_clover_device_mask = 0xffffffff;
 float opt_clover_tuning_factor = 0.985;
 int opt_clover_chain_retries = 3;
 int opt_clover_chain_retry_interval_s = 30;
+char *opt_clover_profile = NULL;
 
 static pthread_t fan_speed_sample_thread;
 static int fan_speed_sample_thread_quit = 0;
@@ -781,6 +782,36 @@ static bool clover10_bringup_chain(clover_chain_t *chain, clover_eeprom_t *eepro
 	return true;
 }
 
+static void process_profile()
+{
+	if (!opt_clover_profile)
+		return;
+
+	if (strcmp("performance", opt_clover_profile) == 0)
+	{
+		opt_clover_level_voltage_mv = 335;
+		opt_clover_device_freq = 550;
+		opt_clover_tuning_factor = 0.995;
+	}
+	else if (strcmp("balance", opt_clover_profile) == 0)
+	{
+		opt_clover_level_voltage_mv = 325;
+		opt_clover_device_freq = 500;
+		opt_clover_tuning_factor = 0.985;
+	}
+	else if (strcmp("efficiency", opt_clover_profile) == 0)
+	{
+		opt_clover_level_voltage_mv = 320;
+		opt_clover_device_freq = 400;
+		opt_clover_tuning_factor = 0.975;
+	}
+	else
+	{
+		crlog(LOG_WARNING, "invalid profile:%s, ignored", opt_clover_profile);
+	}
+	return;
+}
+
 static void clover10_detect(bool hotplug)
 {
 	int i, j;
@@ -790,6 +821,8 @@ static void clover10_detect(bool hotplug)
 	crcInit();
 	clover_driver_init(0);
 	crlog = _log;
+
+	process_profile();
 
 	//init fan control
 	applog(LOG_WARNING, "fan_control:started with target temperature %.1f, min speed %d%%,  (Kp, Ki, Kd) = (%.2f, %.2f, %.2f)", opt_clover_target_temp, opt_clover_fan_min, opt_clover_fan_kp, opt_clover_fan_ki, opt_clover_fan_kd);

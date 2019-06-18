@@ -190,4 +190,5 @@ extern float opt_clover_tuning_factor;
 extern int opt_clover_fan_speed_threshold;
 extern int opt_clover_fan_pwm_khz;
 extern int opt_clover_fan_min;
+extern char *opt_clover_profile;
 #endif

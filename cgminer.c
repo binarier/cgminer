@@ -1806,6 +1806,10 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-fan-pwm-freq",
 				opt_set_uintval, opt_show_uintval, &opt_clover_fan_pwm_khz,
 				"fan control PWM frequency in kHz"),
+		OPT_WITH_ARG("--clover-profile",
+				opt_set_charp, NULL, &opt_clover_profile,
+				"miner running profile:performance, balance, efficiency"),
+
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",
