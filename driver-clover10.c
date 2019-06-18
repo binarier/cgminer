@@ -65,7 +65,7 @@ unsigned int opt_clover_closing_core = 150;
 float opt_clover_closing_voltage_bias = 0.4;
 uint32_t opt_clover_device_mask = 0xffffffff;
 float opt_clover_tuning_factor = 0.985;
-int opt_clover_chain_retries = 10;
+int opt_clover_chain_retries = 3;
 int opt_clover_chain_retry_interval_s = 30;
 
 static pthread_t fan_speed_sample_thread;
