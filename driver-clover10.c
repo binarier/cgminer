@@ -46,7 +46,7 @@ bool opt_clover_dummy_power = false;
 float opt_clover_fan_kp = 20;
 float opt_clover_fan_ki = 1;
 float opt_clover_fan_kd = 0.5;
-float opt_clover_fan_min = 10;
+int opt_clover_fan_min = 10;
 float opt_clover_target_temp = 70;
 int opt_clover_fan_control_interval_ms = 50;
 int opt_clover_fan_speed_threshold = 100; /* rpm */
@@ -792,7 +792,7 @@ static void clover10_detect(bool hotplug)
 	crlog = _log;
 
 	//init fan control
-	applog(LOG_WARNING, "fan_control:started with target temperature %.1f, min speed %.0f%%,  (Kp, Ki, Kd) = (%.2f, %.2f, %.2f)", opt_clover_target_temp, opt_clover_fan_min, opt_clover_fan_kp, opt_clover_fan_ki, opt_clover_fan_kd);
+	applog(LOG_WARNING, "fan_control:started with target temperature %.1f, min speed %d%%,  (Kp, Ki, Kd) = (%.2f, %.2f, %.2f)", opt_clover_target_temp, opt_clover_fan_min, opt_clover_fan_kp, opt_clover_fan_ki, opt_clover_fan_kd);
 	for (i = 0; i<sizeof(clover10_fans) / sizeof(clover10_fans[0]); i++)
 	{
 		clover_fan_control_t *fan = &clover10_fans[i];
@@ -1037,15 +1037,13 @@ bool clover10_thread_init(struct thr_info *thr)
 	cgsleep_ms(10);//TODO add mutex to power
 
 	pthread_create(&chain->voltage_thread, NULL, voltage_control, chain);
-//	usleep(3000 * 1000);
 
 	applog(LOG_WARNING, "[%s]boosting power, opening %d quad-cores with interval of %d ms...", chain->name, CLOVER_CORES_PER_CHIP, opt_clover_core_powerup_delay_ms);
 	uint64_t mask = 0;
-	float gap = opt_clover_level_voltage_start_mv - opt_clover_level_voltage_mv;
-	float voltage = opt_clover_level_voltage_start_mv - gap / 2;
-	float step = gap / 2 / CLOVER_CORES_PER_CHIP;
 
 	cgsleep_ms(500);
+
+	chain->voltage_pid.mySetpoint = opt_clover_level_voltage_mv;
 
 	for (int i = 0;i<CLOVER_CORES_PER_CHIP;i++)
 	{
@@ -1091,9 +1089,6 @@ bool clover10_thread_init(struct thr_info *thr)
 		}
 		applog(LOG_WARNING, "[%s] core %d started", chain->name, i);
 
-		voltage -= step;
-		chain->voltage_pid.mySetpoint = voltage;
-
 		cgsleep_ms(5);
 
 	}
@@ -1108,10 +1103,6 @@ bool clover10_thread_init(struct thr_info *thr)
 	}
 
 	applog(LOG_WARNING, "Preheating for chain %s, waiting for target temp %.0f C", chain->name, opt_clover_target_temp);
-//	while (chain->avg_temp < opt_clover_target_temp)
-//	{
-//		cgsleep_ms(100);
-//	}
 
 	chain->preheating = true;
 
@@ -1120,6 +1111,7 @@ bool clover10_thread_init(struct thr_info *thr)
 	pthread_create(&chain->tuning_core_thread, NULL, core_tuning, chain);
 	pthread_create(&chain->tuning_global_thread, NULL, global_tuning, chain);
 
+	cgtime(&chain->init_time);
 	return true;
 }
 
@@ -1260,33 +1252,23 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 				if (duration > 0)
 					chain->tuning_diff1_yield = (chain->tuning_nonce_length - 1) / duration * chip->device_diff;
 
-				//for test
-				/*
-				uint32_t n = result.nonce & 0x03ffffff;
-				if (n < 100000)
-				{
-					uint8_t m[32], d[12];
-					memcpy(m, work->midstates[result.subid], 32);
-					memcpy(d, work->data + 64, 12);
-
-					char *ms = bin2hex(m, sizeof(m));
-					char *ds = bin2hex(d, sizeof(d));
-					applog(LOG_WARNING, "TestData - {%2d, %d, \"%s\", \"%s\", 0x%08x},", result.nonce >> 26, result.subid, ms, ds, result.nonce);
-					free(ms);
-					free(ds);
-				}
-				*/
 			}
 		}
 		hashes += ((int64_t)nonces << 32) * chip->device_diff;
 	}
 	chain->avg_temp = sum_temp / chain->chip_count;
-	if (chain->avg_temp > opt_clover_target_temp - 15)
+
+	if (chain->preheating)
 	{
-		if (chain->preheating)
+		struct timeval now;
+		cgtime(&now);
+		if (tdiff(&now, &chain->init_time) > 100 || chain->avg_temp > opt_clover_target_temp)
+		{
 			zero_stats();
-		chain->preheating = false;
+			chain->preheating = false;
+		}
 	}
+
 	cgsleep_ms(10);
 
 	return hashes;

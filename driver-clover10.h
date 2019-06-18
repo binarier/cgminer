@@ -116,6 +116,7 @@ struct _clover_chain
 	float level_voltages[100];
 	float level_bias[100];	//level voltage bias for tuning
 	bool preheating;	//chain preheating and prevent from sending work
+	struct timeval init_time;
 
 	//sensors and control
 	float avg_voltage_mv;
@@ -181,4 +182,5 @@ extern uint32_t opt_clover_device_mask;
 extern float opt_clover_tuning_factor;
 extern int opt_clover_fan_speed_threshold;
 extern int opt_clover_fan_pwm_khz;
+extern int opt_clover_fan_min;
 #endif
