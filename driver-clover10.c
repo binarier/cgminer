@@ -905,7 +905,7 @@ static void clover10_detect(bool hotplug)
 
 		if (chain->gpio_plug && !gpio_get(chain->gpio_plug))
 		{
-			applog(LOG_WARNING, "chain %d absent, skipping", i);
+			applog(LOG_WARNING, "chain %s absent, skipping", chain->name);
 			continue;
 		}
 
