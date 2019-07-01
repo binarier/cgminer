@@ -763,13 +763,13 @@ static bool clover10_bringup_chain(clover_chain_t *chain, clover_eeprom_t *eepro
 			if (chip->voltage > thv)
 			{
 				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, 0x1);
-				applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open 1 quad-core to lower the voltage", chip->name, chip->voltage, thv);
+				applog(LOG_DEBUG, "chip %s voltage %.4f over %.4f, open 1 quad-core to lower the voltage", chip->name, chip->voltage, thv);
 
 				cgsleep_ms(10);
 
 				if (clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 2))
 				{
-					applog(LOG_WARNING, "chip %s new voltage %.4f", chip->name, chip->voltage);
+					applog(LOG_DEBUG, "chip %s new voltage %.4f", chip->name, chip->voltage);
 				}
 			}
 
@@ -1237,11 +1237,11 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 			uint8_t core_id = (result.nonce >> 26) * CLOVER_MULTI_CORE_FACTOR + result.subid;
 			if (core_id >= CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR)
 			{
-				applog(LOG_ERR, "invalid nonce of core id %d from chip %s.%s, nonce:%08x", core_id, chain->name, chip->name, result.nonce);
+				applog(LOG_DEBUG, "invalid nonce of core id %d from chip %s.%s, nonce:%08x", core_id, chain->name, chip->name, result.nonce);
 			}
 			else if (!submit_nonce(thr, work, result.nonce))
 			{
-				applog(LOG_ERR, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
+				applog(LOG_DEBUG, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
 				chip->name,
 				result.jobid,
 				result.subid,
