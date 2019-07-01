@@ -152,7 +152,7 @@ static void *running_led_control(void *v)
 			echofile(RUNNING_LED "/shot", "1");
 			shot_running_led = false;
 		}
-		cgsleep_ms(1000);
+		cgsleep_ms(2000);
 	}
 }
 
