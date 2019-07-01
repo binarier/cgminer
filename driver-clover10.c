@@ -50,7 +50,7 @@ int opt_clover_fan_min = 10;
 float opt_clover_target_temp = 70;
 int opt_clover_fan_control_interval_ms = 50;
 int opt_clover_fan_speed_threshold = 100; /* rpm */
-int opt_clover_fan_error_max_ms = 5000;
+int opt_clover_fan_error_max_ms = 3000;
 int opt_clover_fan_speed_sample_interval_ms = 1000;
 char *opt_clover_status = NULL;
 int opt_clover_voltage_sample_interval_ms = 200;
@@ -72,6 +72,11 @@ char *opt_clover_profile = NULL;
 static pthread_t fan_speed_sample_thread;
 static int fan_speed_sample_thread_quit = 0;
 static int fan_speed_sample_thread_inited = 0;
+
+bool shot_running_led = false;
+
+#define RUNNING_LED "/sys/class/leds/ctrl_led_green"
+#define ERROR_LED "/sys/class/leds/ctrl_led_red"
 
 static clover_fan_control_t clover10_fans[] = {
 	//PL
@@ -134,6 +139,23 @@ static void dumpwork(struct work *work, uint32_t nonce, uint8_t subid)
 	}
 }
 
+static void *running_led_control(void *v)
+{
+	echofile(ERROR_LED "/trigger", "none");
+
+	echofile(RUNNING_LED "/trigger", "oneshot");
+
+	while(42)
+	{
+		if (shot_running_led)
+		{
+			echofile(RUNNING_LED "/shot", "1");
+			shot_running_led = false;
+		}
+		cgsleep_ms(1000);
+	}
+}
+
 static bool fan_speed_is_low(clover_fan_control_t *fan)
 {
 	int i;
@@ -166,6 +188,8 @@ static void clover10_shutdown_chains_and_fanctrl(clover_fan_control_t *fan)
 {
 	clover_chain_t *chain;
 	int i;
+
+	echofile(ERROR_LED "/trigger", "timer");
 
 	for (i = 0; i < fan->chains_count; i++)
 	{
@@ -867,6 +891,10 @@ static void clover10_detect(bool hotplug)
 		}
 	}
 
+	static pthread_t led_thread;
+
+	pthread_create(&led_thread, NULL, running_led_control, NULL);
+
 	//create a thread for the fan speed sample.
 	if (pthread_create(&fan_speed_sample_thread, NULL, fan_speed_sample_thd, NULL))
 	{
@@ -1168,6 +1196,9 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 	if (cgpu->shutdown)
 		return 0;
 
+	if (!chain->enabled)
+		return -1;
+
 	uint8_t j;
 	float sum_temp = 0;
 	for (j=0; j<chain->chip_count; j++)
@@ -1307,6 +1338,9 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 			chain->preheating = false;
 		}
 	}
+
+	if (hashes)
+		shot_running_led = true;
 
 	cgsleep_ms(10);
 
