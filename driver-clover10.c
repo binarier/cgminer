@@ -68,6 +68,7 @@ float opt_clover_tuning_factor = 0.985;
 int opt_clover_chain_retries = 3;
 int opt_clover_chain_retry_interval_s = 30;
 char *opt_clover_profile = NULL;
+int opt_clover_spi_error_threshold = 100;
 
 static pthread_t fan_speed_sample_thread;
 static int fan_speed_sample_thread_quit = 0;
@@ -156,6 +157,11 @@ static void *running_led_control(void *v)
 	}
 }
 
+static void light_error_led()
+{
+	echofile(ERROR_LED "/trigger", "timer");
+}
+
 static bool fan_speed_is_low(clover_fan_control_t *fan)
 {
 	int i;
@@ -189,7 +195,7 @@ static void clover10_shutdown_chains_and_fanctrl(clover_fan_control_t *fan)
 	clover_chain_t *chain;
 	int i;
 
-	echofile(ERROR_LED "/trigger", "timer");
+	light_error_led();
 
 	for (i = 0; i < fan->chains_count; i++)
 	{
@@ -670,7 +676,7 @@ static void *fan_control(void *argv)
 			//avg
 			fan->pid.myInput = sum / count;
 
-			if (max > 85)
+			if (max > opt_clover_target_temp * 1.3)
 				fan->pid.myInput = max;
 			PID_Compute(&fan->pid);
 		}
@@ -683,7 +689,7 @@ static void *fan_control(void *argv)
 		if (temp != last_tmp || pwm != last_pwm)
 		{
 			if (c++ % 50 == 0)
-				applog(LOG_WARNING, "[fan-%d]: %s tmp:%d, pwm:%d%%", fan->id, temp > 95 ?"OVERHEAT":"",  temp, pwm);
+				applog(LOG_WARNING, "[fan-%d]: %s tmp:%d, pwm:%d%%", fan->id, temp > opt_clover_target_temp * 1.3 ?"OVERHEAT":"",  temp, pwm);
 			last_tmp = temp;
 			last_pwm = pwm;
 		}
@@ -1196,6 +1202,14 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 	if (cgpu->shutdown)
 		return 0;
 
+	if (chain->spi_errors > opt_clover_spi_error_threshold)
+	{
+		applog(LOG_ERR, "chain %s failed too much (%d), disabling.", chain->name, chain->spi_errors);
+		chain->enabled = false;
+		chain->power->enable(chain->power, false);
+		light_error_led();
+	}
+
 	if (!chain->enabled)
 		return -1;
 
@@ -1213,6 +1227,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		{
 			applog(LOG_WARNING, "[%s.%s] get voltage failed, ignored",chain->name, chip->name);
 			chip->voltage = 0;
+			chain->spi_errors++;
 		}
 
 		int temp_raw;
@@ -1220,6 +1235,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		{
 			applog(LOG_ERR, "update status for chip %s failed", chip->name);
 			chip->temp = 0;
+			chain->spi_errors++;
 			continue;
 		}
 		chip->temp = temp_raw - chip->temp_offset;
@@ -1228,18 +1244,11 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		for (i=0; i<chip->txfifo; i++)
 		{
 			clover_proto_result_t result;
-			struct timeval start, end;
-			cgtime(&start);
 			if (!clover_read_nonce(chain->spi_fd, chip->id, &result))
 			{
 				applog(LOG_ERR, "read nonce from chip %s failed", chip->name);
+				chain->spi_errors++;
 				continue;
-			}
-			cgtime(&end);
-			float duration = tdiff(&end, &start);
-			if (duration > 0.001)
-			{
-//				applog(LOG_ERR, "read nonce took too long:%.5f", duration);
 			}
 
 			if (cgpu->last_nonce == result.nonce)

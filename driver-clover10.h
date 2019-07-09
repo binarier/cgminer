@@ -124,6 +124,7 @@ struct _clover_chain
 	float level_bias[100];	//level voltage bias for tuning
 	bool preheating;	//chain preheating and prevent from sending work
 	struct timeval init_time;
+	int spi_errors;
 
 	//sensors and control
 	float avg_voltage_mv;
