@@ -826,7 +826,7 @@ static void process_profile()
 	else if (strcmp("balance", opt_clover_profile) == 0)
 	{
 		opt_clover_level_voltage_mv = 325;
-		opt_clover_device_freq = 500;
+		opt_clover_device_freq = 520;
 		opt_clover_tuning_factor = 0.985;
 	}
 	else if (strcmp("efficiency", opt_clover_profile) == 0)
