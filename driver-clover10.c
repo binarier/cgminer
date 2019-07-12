@@ -62,7 +62,7 @@ float opt_clover_odd_level_adc_bias_mv = 3;
 float opt_clover_even_level_adc_bias_mv = 1.2;
 bool opt_clover_no_global_tuning = false;
 unsigned int opt_clover_closing_core = 150;
-float opt_clover_closing_voltage_bias = 0.4;
+float opt_clover_closing_voltage_bias = 0;
 uint32_t opt_clover_device_mask = 0xffffffff;
 float opt_clover_tuning_factor = 0.985;
 int opt_clover_chain_retries = 3;
@@ -368,7 +368,7 @@ static void *global_tuning(void *v)
 	// Kd: 0
 	int sample_time = 10000;
     PID_init(&pid, 0, 1 /0.01 / (60 / 0.1) * 2, 1.0/60, PID_Direction_Direct);
-    PID_SetOutputLimits(&pid, -20, 5);
+    PID_SetOutputLimits(&pid, -20, 10);
     PID_SetMode(&pid, PID_Mode_Automatic);	//use default output until set to automatic
     PID_SetSampleTime(&pid, sample_time);
     pid.mySetpoint = opt_clover_tuning_factor;
@@ -501,7 +501,7 @@ static void *core_tuning(void *v)
 
 			if (chip->disabled_core_count == 0)
 			{
-				crlog(LOG_WARNING, "no way to enable core for chain %s", chain->name);
+				crlog(LOG_INFO, "no way to enable core for chain %s", chain->name);
 				chain->tuning_disabling_count++;
 				continue;
 			}
@@ -825,7 +825,7 @@ static void process_profile()
 	}
 	else if (strcmp("balance", opt_clover_profile) == 0)
 	{
-		opt_clover_level_voltage_mv = 320;
+		opt_clover_level_voltage_mv = 323;
 		opt_clover_device_freq = 520;
 		opt_clover_tuning_factor = 0.985;
 	}
