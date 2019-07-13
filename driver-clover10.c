@@ -41,7 +41,7 @@ int opt_clover_level_chips = 3;
 int opt_clover_level_voltage_mv = 325;
 int opt_clover_level_voltage_start_mv = 430;
 int opt_clover_power_timeout_s = 30;
-int opt_clover_core_powerup_delay_ms = 2;
+int opt_clover_core_powerup_delay_ms = 8;
 bool opt_clover_dummy_power = false;
 float opt_clover_fan_kp = 20;
 float opt_clover_fan_ki = 1;
@@ -76,6 +76,7 @@ static int fan_speed_sample_thread_inited = 0;
 
 bool shot_running_led = false;
 
+#define LED_BASE_PATH "/sys/class/leds"
 #define RUNNING_LED "/sys/class/leds/ctrl_led_green"
 #define ERROR_LED "/sys/class/leds/ctrl_led_red"
 
@@ -1207,6 +1208,9 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		applog(LOG_ERR, "chain %s failed too much (%d), disabling.", chain->name, chain->spi_errors);
 		chain->enabled = false;
 		chain->power->enable(chain->power, false);
+		char buf[1000];
+		sprintf("%s/%s/trigger", LED_BASE_PATH, chain->led);
+		echofile(buf, "default-on");
 		light_error_led();
 	}
 
