@@ -145,7 +145,8 @@ static void *running_led_control(void *v)
 {
 	echofile(ERROR_LED "/trigger", "none");
 
-	echofile(RUNNING_LED "/trigger", "oneshot");
+    echofile(RUNNING_LED "/trigger", "oneshot");
+    echofile(RUNNING_LED "/invert", "1");
 
 	while(42)
 	{
@@ -158,9 +159,20 @@ static void *running_led_control(void *v)
 	}
 }
 
-static void light_error_led()
+static inline void light_error_led()
 {
 	echofile(ERROR_LED "/trigger", "timer");
+}
+
+#define KILL_HASH_LED(_chain) hash_led(_chain, "none")
+#define LIGHT_HASH_LED(_chain) hash_led(_chain, "default-on")
+#define HEARTBEAT_HASH_LED(_chain) hash_led(_chain, "heartbeat")
+
+static inline void hash_led(const clover_chain_t *chain, const char *trigger)
+{
+    char buf[256];
+    snprintf(buf, sizeof(buf), "%s/%s/trigger", LED_BASE_PATH, chain->led);
+    echofile(buf, trigger);
 }
 
 static bool fan_speed_is_low(clover_fan_control_t *fan)
@@ -188,6 +200,8 @@ static void clover10_shutdown_chain(clover_chain_t *chain)
         cgsleep_ms(500);
 		gpio_set(chain->gpio_reset, true);
 		chain->power->enable(chain->power, false);
+
+        HEARTBEAT_HASH_LED(chain);
     }
 }
 
@@ -633,6 +647,7 @@ static void *fan_control(void *argv)
 			if (fan_error > fan_error_max)
 			{
 				clover10_shutdown_chains_and_fanctrl(fan);
+                light_error_led();
 				break;
 			}
 		}
@@ -855,6 +870,12 @@ static void clover10_detect(bool hotplug)
 
 	process_profile();
 
+    for (i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
+	{
+		clover_chain_t *chain = &clover10_chains[i];
+        KILL_HASH_LED(chain);
+    }
+
 	//init fan control
 	applog(LOG_WARNING, "fan_control:started with target temperature %.1f, min speed %d%%,  (Kp, Ki, Kd) = (%.2f, %.2f, %.2f)", opt_clover_target_temp, opt_clover_fan_min, opt_clover_fan_kp, opt_clover_fan_ki, opt_clover_fan_kd);
 	for (i = 0; i<sizeof(clover10_fans) / sizeof(clover10_fans[0]); i++)
@@ -919,6 +940,8 @@ static void clover10_detect(bool hotplug)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
 		float board_temp = 0;
+
+        KILL_HASH_LED(chain);
 
 		if ((opt_clover_device_mask & (1<<i)) == 0)
 		{
@@ -1095,6 +1118,8 @@ static void clover10_detect(bool hotplug)
 			cgpu->threads = 1;
 			cgpu->device_data = chain;
 			add_cgpu(cgpu);
+
+            LIGHT_HASH_LED(chain);
 		}
 	}
 
@@ -1208,9 +1233,7 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		applog(LOG_ERR, "chain %s failed too much (%d), disabling.", chain->name, chain->spi_errors);
 		chain->enabled = false;
 		chain->power->enable(chain->power, false);
-		char buf[256];
-		snprintf(buf, sizeof(buf), "%s/%s/trigger", LED_BASE_PATH, chain->led);
-		echofile(buf, "default-on");
+        HEARTBEAT_HASH_LED(chain);
 		light_error_led();
 	}
 
