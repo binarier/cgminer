@@ -1208,8 +1208,8 @@ static int64_t clover10_scanwork(struct thr_info *thr)
 		applog(LOG_ERR, "chain %s failed too much (%d), disabling.", chain->name, chain->spi_errors);
 		chain->enabled = false;
 		chain->power->enable(chain->power, false);
-		char buf[1000];
-		sprintf("%s/%s/trigger", LED_BASE_PATH, chain->led);
+		char buf[256];
+		snprintf(buf, sizeof(buf), "%s/%s/trigger", LED_BASE_PATH, chain->led);
 		echofile(buf, "default-on");
 		light_error_led();
 	}
