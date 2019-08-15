@@ -24,8 +24,6 @@
 
 #define CLOVER10_FAN_PER_FANCTRL 2
 
-
-
 struct _clover_chain_t;
 typedef struct _clover_chain clover_chain_t;
 
@@ -50,6 +48,12 @@ typedef struct _clover_fan_control_t
 	int fan_count;
 	int chains_detected;
 } clover_fan_control_t;
+
+typedef struct
+{
+	uint32_t cores;
+	uint64_t diff1_nonces;
+}clover_yield_item;
 
 typedef struct
 {
@@ -80,13 +84,24 @@ typedef struct
 	char core_status[CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR + 1];
 	int yield_nonces;
 
-	//tuning
-	int disabled_core_count;
-	struct timeval tuning_nonces[CLOVER10_CHIP_TUNING_NONCES];
-	int tuning_nonce_head;
-	uint32_t tuning_nonce_length;
-	float tuning_diff1_yield;
+	uint32_t disabled_core_count;
+
+	//yield
+	uint64_t yield_diff1_nonces;	//current diff1 sum from startup
+	clover_yield_item yield_table[200];
+	int yield_table_head;
+	int yield_table_length;
+	double yield;
 } clover_chip_t;
+
+typedef struct
+{
+	uint8_t magic;
+	uint8_t version;
+	uint8_t temp_offsets[CLOVER10_MAX_CHAIN_CHIPS];
+	uint8_t reserved[256 - 2 - CLOVER10_MAX_CHAIN_CHIPS - 1];
+	uint8_t crc8;
+}clover_eeprom_t;
 
 struct _clover_chain
 {
@@ -107,6 +122,7 @@ struct _clover_chain
 	int voltage_levels;
 	int level_chips;
 	int level_voltage_mv;
+	int startup_voltage_mv;
 	clover_chip_t *chips;
 	bool enabled;
 
@@ -120,32 +136,31 @@ struct _clover_chain
 	pthread_t voltage_thread;
 	pthread_t tuning_core_thread;
 	pthread_t tuning_global_thread;
+	pthread_t yield_sampling_thread;
 	float level_voltages[100];
 	float level_bias[100];	//level voltage bias for tuning
 	bool preheating;	//chain preheating and prevent from sending work
 	struct timeval init_time;
 	int spi_errors;
-
+	clover_eeprom_t eeprom;
 	//sensors and control
 	float avg_voltage_mv;
 	float avg_temp;
+	float min_temp;
+	float max_temp;
+	float board_temp;
+	float power_current;
+	float power_voltage;
 
 	//tuning
 	int tuning_disabling_count;	//quad-core count
-	struct timeval tuning_nonces[CLOVER10_CHAIN_TUNING_NONCES];
-	int tuning_nonce_head;
-	uint32_t tuning_nonce_length;
+//	struct timeval tuning_nonces[CLOVER10_CHAIN_TUNING_NONCES];
+//	int tuning_nonce_head;
+//	uint32_t tuning_nonce_length;
 	double tuning_diff1_yield;
-};
 
-typedef struct
-{
-	uint8_t magic;
-	uint8_t version;
-	uint8_t temp_offsets[CLOVER10_MAX_CHAIN_CHIPS];
-	uint8_t reserved[256 - 2 - CLOVER10_MAX_CHAIN_CHIPS - 1];
-	uint8_t crc8;
-}clover_eeprom_t;
+
+};
 
 //board utils
 bool clover_read_board_temp(clover_chain_t *chain, float *temp);
