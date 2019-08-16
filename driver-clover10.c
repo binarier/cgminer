@@ -455,9 +455,11 @@ static void *global_tuning(void *v)
 
 	struct timeval preheat_start;
 	cgtime(&preheat_start);
+    uint64_t c = 0;//to reduce log
 	while(42)
 	{
-		applog(LOG_WARNING, "[%s] waiting for %.1f C to enter PID voltage control, current %.1f C", chain->name, opt_clover_target_temp, chain->avg_temp);
+		if (c++ % 10 == 0)
+			applog(LOG_WARNING, "[%s] waiting for %.1f C to enter auto voltage control, current %.1f C", chain->name, opt_clover_target_temp, chain->avg_temp);
 		struct timeval now;
 		cgtime(&now);
 
@@ -477,22 +479,20 @@ static void *global_tuning(void *v)
 	PidType pid = {0};
 	int sample_time = 5000;
 	//use ID tunning, use slow approach to avoid power pike
-	// ki : 0.005 mV / second / percent
+	// ki : 0.002 mV / second / percent
     PID_init(&pid, 0, 0.002 * 100, 0.02, PID_Direction_Direct);
     PID_SetOutputLimits(&pid, -30, 30);
     PID_SetMode(&pid, PID_Mode_Automatic);
     PID_SetSampleTime(&pid, sample_time);
     pid.mySetpoint = opt_clover_tuning_factor;
 
+    c = 0;
 	while(chain->enabled)
 	{
 		cgsleep_ms(sample_time);
 
 		if (opt_clover_no_global_tuning)
 			continue;
-
-//		if (chain->yield_sampli < opt_yield_sampling_interval_ms)
-//			continue;
 
 		double sum = 0;
 		int yield_count = 0;
@@ -528,8 +528,6 @@ static void *global_tuning(void *v)
 			uint64_t hashes = cores * CLOVER_MULTI_CORE_FACTOR * chip->device_freq * 1000000 * opt_yield_sampling_interval_ms / 1000;	//hashes in window
 			uint64_t diff1 = diff1_end - diff1_start;
 
-//			applog(LOG_WARNING, "%d:%"PRIu64",%"PRIu64",%"PRIu64", %"PRIu64"\n",  chip->id, diff1_start, diff1_end,diff1, hashes);
-
 			if (hashes)
 			{
 				chip->yield = (double)(diff1 << 32) / hashes;
@@ -548,8 +546,6 @@ static void *global_tuning(void *v)
 		{
 			chain->tuning_diff1_yield = sum / yield_count;
 
-			applog(LOG_WARNING, "[%s] yield:%.2f%%, %.0lf, %d", chain->name, chain->tuning_diff1_yield * 100, sum , yield_count);
-
 			pid.myInput = chain->tuning_diff1_yield;
 
 			PID_Compute(&pid);
@@ -561,7 +557,8 @@ static void *global_tuning(void *v)
 			{
 				chain->voltage_pid.mySetpoint = chain->level_voltage_mv + pid.myOutput;
 
-				applog(LOG_WARNING, "global tuning for chain %s: %.4f, %.4f, %.2fV, %.2fW", chain->name, pid.myInput, pid.myOutput, chain->power_voltage, chain->power_voltage * chain->power_current);
+				if (c++ % 50 == 0)
+					applog(LOG_WARNING, "global tuning for chain %s: %.4f, %.4f, %.3f, %.2f", chain->name, pid.myInput, pid.myOutput, chain->power_voltage, chain->power_voltage * chain->power_current);
 			}
 		}
 	}
@@ -838,7 +835,7 @@ static void *fan_control(void *argv)
 		if (temp != last_tmp || pwm != last_pwm)
 		{
 			if (c++ % 50 == 0)
-				applog(LOG_WARNING, "[fan-%d]: %s tmp:%d, pwm:%d%%", fan->id, temp > opt_clover_target_temp * 1.3 ?"OVERHEAT":"",  temp, pwm);
+				applog(LOG_WARNING, "[fan-%d]: %s average temp:%d, PWM:%d%%", fan->id, temp > opt_clover_target_temp * 1.3 ?"OVERHEAT":"",  temp, pwm);
 			last_tmp = temp;
 			last_pwm = pwm;
 		}

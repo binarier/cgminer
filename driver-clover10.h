@@ -154,9 +154,6 @@ struct _clover_chain
 
 	//tuning
 	int tuning_disabling_count;	//quad-core count
-//	struct timeval tuning_nonces[CLOVER10_CHAIN_TUNING_NONCES];
-//	int tuning_nonce_head;
-//	uint32_t tuning_nonce_length;
 	double tuning_diff1_yield;
 
 
