@@ -834,7 +834,7 @@ static void *fan_control(void *argv)
 
 		if (temp != last_tmp || pwm != last_pwm)
 		{
-			if (c++ % 50 == 0)
+			if (c++ % 500 == 0)
 				applog(LOG_WARNING, "[fan-%d]: %s average temp:%d, PWM:%d%%", fan->id, temp > opt_clover_target_temp * 1.3 ?"OVERHEAT":"",  temp, pwm);
 			last_tmp = temp;
 			last_pwm = pwm;
@@ -1165,6 +1165,7 @@ static void clover10_detect(bool hotplug)
 
 	float max_board_temp;
 	float target_temp = 35;
+	int c = 0;//reduce log
 	do
 	{
 		max_board_temp = -40;
@@ -1178,7 +1179,8 @@ static void clover10_detect(bool hotplug)
 				{
 					max_board_temp = chain->board_temp;
 				}
-				applog(LOG_WARNING, "board-%s temp %.1f C, target %.1f C", chain->name, max_board_temp, target_temp);
+				if (c++ % 10 == 0)
+					applog(LOG_WARNING, "board-%s temp %.1f C, target %.1f C", chain->name, max_board_temp, target_temp);
 			}
 		}
 		cgsleep_ms(1000);
