@@ -873,6 +873,13 @@ Continue:
 static bool clover10_bringup_chain(clover_chain_t *chain)
 {
 	applog(LOG_WARNING, "Powering on chain %s with voltage %d mV", chain->name, chain->startup_voltage_mv);
+
+	if (!gpio_set(chain->gpio_reset, true))
+	{
+		applog(LOG_WARNING, "chain %s set reset failed, ignored", chain->name);
+		return false;
+	}
+
 	if (!chain->power->set_voltage(chain->power, chain->startup_voltage_mv * chain->voltage_levels) ||
 		!chain->power->set_timeout(chain->power, 180) ||
 		!chain->power->enable(chain->power, true))
