@@ -77,6 +77,8 @@ static pthread_t fan_speed_sample_thread;
 static int fan_speed_sample_thread_quit = 0;
 static int fan_speed_sample_thread_inited = 0;
 
+int opt_core_tuning_interval_ms = 500;
+
 bool shot_running_led = false;
 
 #define LED_BASE_PATH "/sys/class/leds"
@@ -386,24 +388,45 @@ static void *yield_sampling(void *v)
 		{
 			clover_chip_t *chip = &chain->chips[i];
 
-			int index = (chip->yield_table_head + chip->yield_table_length) % COUNTOF(chip->yield_table);
+			int index = chip->yield_table_tail;//(chip->yield_table_head + chip->yield_table_length) % COUNTOF(chip->yield_table);
 			chip->yield_table[index].cores = CLOVER_CORES_PER_CHIP - chip->disabled_core_count;
 			chip->yield_table[index].diff1_nonces = chip->yield_diff1_nonces;
 
-			if (chip->yield_table_length == COUNTOF(chip->yield_table))
-			{
-				chip->yield_table_head++;
-				chip->yield_table_head %= COUNTOF(chip->yield_table);
-			}
-			else
-			{
+			if (chip->yield_table_length < COUNTOF(chip->yield_table))
 				chip->yield_table_length++;
-			}
+
+			chip->yield_table_tail = (chip->yield_table_tail + 1) % COUNTOF(chip->yield_table);
 		}
 	}
 	return NULL;
 }
 
+static double yield_table_window(clover_chip_t *chip, clover_yield_item yield_table[], int yield_table_tail, int yield_table_length, int window)
+{
+	if (yield_table_length < window / 10)
+		return -1;
+
+	int length = COUNTOF(chip->yield_table);
+
+	uint64_t cores = 0;
+	int p = (yield_table_tail - 1 + length) % length;
+	uint64_t diff1_end = yield_table[p].diff1_nonces;
+	uint64_t diff1_start;
+	for (int j=0;j<MIN(yield_table_length - 1, window);j++)
+	{
+		cores += yield_table[p].cores;
+		p = (p - 1 + length) % length;
+	}
+	diff1_start = yield_table[p].diff1_nonces;	//the one just before the window start
+
+	uint64_t hashes = cores * CLOVER_MULTI_CORE_FACTOR * chip->device_freq * 1000000 * opt_yield_sampling_interval_ms / 1000;	//hashes in window
+	uint64_t diff1 = diff1_end - diff1_start;
+
+	if (hashes)
+		return 	(double)(diff1 << 32) / hashes;
+	else
+		return -1;
+}
 
 static void *global_tuning(void *v)
 {
@@ -411,7 +434,7 @@ static void *global_tuning(void *v)
 
 	RenameThreadF("global_tn_%s", chain->name);
 
-	int tuning = 7;
+	int tuning = 10;
 
 	applog(LOG_WARNING, "[%s]boosting power, opening %d quad-cores with interval of %d ms...", chain->name, CLOVER_CORES_PER_CHIP - tuning,  opt_clover_core_powerup_delay_ms);
 
@@ -501,37 +524,22 @@ static void *global_tuning(void *v)
 		{
 			clover_chip_t *chip = &chain->chips[i];
 
-			if (chip->yield_table_length < 30)
-				continue;
-
-			//for sync
+			//for sync snapshot
 			clover_yield_item yield_table[COUNTOF(chip->yield_table)];
-			int yield_table_head;
+			int yield_table_tail;
 			int yield_table_length;
 
 			memcpy(yield_table, chip->yield_table, sizeof(yield_table));
-			yield_table_head = chip->yield_table_head;
+			yield_table_tail = chip->yield_table_tail;
 			yield_table_length = chip->yield_table_length;
 
-			uint64_t cores = 0;
-			int p = (yield_table_head + yield_table_length - 1) % COUNTOF(yield_table);
-			uint64_t diff1_end = yield_table[p].diff1_nonces;
-			uint64_t diff1_start;
-			int n = MIN(opt_yield_sampling_window, yield_table_length - 1);
-			for (int j=0;j<n;j++)
-			{
-				cores += yield_table[p].cores;
-				p = (p - 1 + COUNTOF(yield_table)) % COUNTOF(yield_table);
-			}
-			diff1_start = yield_table[p].diff1_nonces;
+			chip->yield_short_term = yield_table_window(chip, yield_table, yield_table_tail, yield_table_length, opt_yield_sampling_window);
+			chip->yield_long_term = yield_table_window(chip, yield_table, yield_table_tail, yield_table_length, opt_yield_sampling_window * 3);
 
-			uint64_t hashes = cores * CLOVER_MULTI_CORE_FACTOR * chip->device_freq * 1000000 * opt_yield_sampling_interval_ms / 1000;	//hashes in window
-			uint64_t diff1 = diff1_end - diff1_start;
 
-			if (hashes)
+			if (chip->yield_short_term >= 0)
 			{
-				chip->yield = (double)(diff1 << 32) / hashes;
-				sum += chip->yield;
+				sum += chip->yield_short_term;
 				yield_count++;
 			}
 		}
@@ -573,7 +581,7 @@ static void *core_tuning(void *v)
 
 	while(chain->enabled)
 	{
-		cgsleep_ms(500);
+		cgsleep_ms(opt_core_tuning_interval_ms);
 
 		//track the least closing core count
 		int min_closed_cores = 999;
@@ -586,15 +594,24 @@ static void *core_tuning(void *v)
 			for (int col=0;col<chain->level_chips;col++)
 			{
 				int i = row * chain->level_chips + col;
-				avg += chain->chips[i].temp;
+				avg += chain->chips[i].yield_long_term;
 				level_closed_cores += chain->chips[i].disabled_core_count;
 			}
 
 			avg /= chain->level_chips;
 
-			chain->level_bias[row] = (avg - chain->avg_temp) * opt_clover_closing_voltage_bias / 1000;
-			chain->level_bias[row] = MIN(chain->level_bias[row], 0.015);
-			chain->level_bias[row] = MAX(chain->level_bias[row], -0.015);
+			if (avg >= 0)
+			{
+				PidType *pid = &chain->level_bias_pid[row];
+				pid->myInput = avg;
+				PID_Compute(pid);
+				chain->level_bias[row] = pid->myOutput;
+//				applog(LOG_WARNING, "%.3f, %.3f", pid->myInput, pid->myOutput);
+			}
+
+//			chain->level_bias[row] = (avg - chain->avg_temp) * opt_clover_closing_voltage_bias / 1000;
+//			chain->level_bias[row] = MIN(chain->level_bias[row], 0.015);
+//			chain->level_bias[row] = MAX(chain->level_bias[row], -0.015);
 
 			if (level_closed_cores < min_closed_cores)
 				min_closed_cores = level_closed_cores;
@@ -696,7 +713,7 @@ static void *status_report(void *argv)
 			{
 				clover_chip_t *r = chain->chips + row * chain->level_chips;
 				//TODO use iteration to respect chain->level_chips
-				fprintf(fp, "%d\t%.1f\t%.1f\t%.2f\t%d\t%d\t", row,
+				fprintf(fp, "%d\t%.1f\t%.1f\t%5.2f\t%d\t%d\t", row,
 						chain->level_voltages[row] * 1000,
 						(r[0].temp + r[1].temp + r[2].temp)/3,
 						chain->level_bias[row] * 1000,
@@ -707,7 +724,7 @@ static void *status_report(void *argv)
 					clover_chip_t *chip = r + col;
 					float core_rate = (float)(CLOVER_CORES_PER_CHIP - chip->disabled_core_count) / CLOVER_CORES_PER_CHIP;
 					float hashpower = chip->device_freq * 1000000.0 * CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR * core_rate;
-					fprintf(fp, "R%-2dT%-2d  %3.0f  %3.1f  %3d  %3d  %3d  %3d  %6.2f%%|\t",
+					fprintf(fp, "R%-2dT%-2d  %3.0f  %3.1f  %3d  %3d  %3d  %3d  %6.2f%%  %6.2f%%|\t",
 							chip->rxfifo,
 							chip->txfifo,
 							chip->voltage * 1000,
@@ -716,15 +733,19 @@ static void *status_report(void *argv)
 							chip->device_freq,
 							chip->yield_nonces,
 							chip->disabled_core_count,
-							chip->yield * 100
+							chip->yield_short_term * 100,
+							chip->yield_long_term * 100
 							);
 					sum_hashpower += hashpower;
 				}
 				fprintf(fp, "\n");
 			}
 
-			fprintf(fp, "Hashpower:%.0f MHz\tWU:%.2f\tyield:%.2lf%%\n", sum_hashpower / 1000000.0, sum_hashpower / 0xffffffffu / opt_clover_device_diff * 60,
-					chain->tuning_diff1_yield * 100 );
+			fprintf(fp, "Hashpower:%.0f MHz\tWU:%.2f\tyield:%.2lf%%\t%.3f V\t%.0f W\n", sum_hashpower / 1000000.0, sum_hashpower / 0xffffffffu / opt_clover_device_diff * 60,
+					chain->tuning_diff1_yield * 100 ,
+					chain->power_voltage,
+					chain->power_current * chain->power_voltage
+					);
 			fprintf(fp, "\n");
 
 			fclose(fp);
@@ -1005,6 +1026,18 @@ static void clover10_detect(bool hotplug)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
         KILL_HASH_LED(chain);
+
+        for (int j=0;j<COUNTOF(chain->level_bias_pid);j++)
+        {
+        	PidType *pid = &chain->level_bias_pid[j];
+        	// p: 5mV / 100%; 0.005 V / 100%;
+        	// i: 1mV / 60s ; 0.001 V / 60s = 0.001 V / (60 * 10) 100 ms
+        	PID_SetSampleTime(pid, opt_core_tuning_interval_ms);
+        	PID_init(pid, 0.005, 0.001 / 600 * 100 , 0, PID_Direction_Reverse); //per percent
+        	pid->mySetpoint = opt_clover_tuning_factor;
+        	PID_SetOutputLimits(pid, -0.015, 0.015);
+        	PID_SetMode(pid, PID_Mode_Automatic);
+        }
     }
 
 	//init fan control
@@ -1129,6 +1162,8 @@ static void clover10_detect(bool hotplug)
 			chip->flush = true;
 			chip->temp_offset = 260;
 			chip->disabled_core_count = CLOVER_CORES_PER_CHIP;
+			chip->yield_long_term = -1;
+			chip->yield_short_term = -1;
 			memset(chip->core_status, ' ', CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR);
 			sprintf(chip->name, "C10-%d.%d", i, chip->id);
 		}
