@@ -88,10 +88,11 @@ typedef struct
 
 	//yield
 	uint64_t yield_diff1_nonces;	//current diff1 sum from startup
-	clover_yield_item yield_table[200];
-	int yield_table_head;
+	clover_yield_item yield_table[1000];
+	int yield_table_tail;
 	int yield_table_length;
-	double yield;
+	double yield_short_term;
+	double yield_long_term;
 } clover_chip_t;
 
 typedef struct
@@ -139,6 +140,7 @@ struct _clover_chain
 	pthread_t yield_sampling_thread;
 	float level_voltages[100];
 	float level_bias[100];	//level voltage bias for tuning
+	PidType level_bias_pid[100];
 	bool preheating;	//chain preheating and prevent from sending work
 	struct timeval init_time;
 	int spi_errors;
