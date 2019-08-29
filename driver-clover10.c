@@ -72,6 +72,7 @@ int opt_clover_spi_error_threshold = 100;
 int opt_yield_sampling_interval_ms = 1000;
 int opt_yield_sampling_window = 180;
 int opt_chain_power_limit = 800;
+extern bool no_work;
 
 static pthread_t fan_speed_sample_thread;
 static int fan_speed_sample_thread_quit = 0;
@@ -321,6 +322,15 @@ static void *voltage_control(void *v)
 	{
 		float sum = 0;
 		int count = 0;
+
+		cgsleep_ms(opt_clover_voltage_sample_interval_ms);
+
+		if (no_work)
+		{
+			chain->power->get_voltage(chain->power);
+			continue;
+		}
+
 		for (int row = 0;row<chain->voltage_levels;row++)
 		{
 			float level_sum = 0;
@@ -371,8 +381,6 @@ static void *voltage_control(void *v)
 				cgtime(&last);
 			}
 		}
-
-		cgsleep_ms(opt_clover_voltage_sample_interval_ms);
 	}
 	return NULL;
 }
@@ -383,6 +391,8 @@ static void *yield_sampling(void *v)
 	while (42)
 	{
 		cgsleep_ms(opt_yield_sampling_interval_ms);
+		if (no_work)
+			continue;
 
 		for (int i=0; i<chain->chip_count; i++)
 		{
@@ -514,7 +524,7 @@ static void *global_tuning(void *v)
 	{
 		cgsleep_ms(sample_time);
 
-		if (opt_clover_no_global_tuning)
+		if (opt_clover_no_global_tuning || no_work)
 			continue;
 
 		double sum = 0;
@@ -581,7 +591,9 @@ static void *core_tuning(void *v)
 
 	while(chain->enabled)
 	{
-		cgsleep_ms(opt_core_tuning_interval_ms);
+		cgsleep_ms(500);
+		if (no_work)
+			continue;
 
 		//track the least closing core count
 		int min_closed_cores = 999;
@@ -780,6 +792,7 @@ static void *fan_control(void *argv)
     int last_pwm = 0;
     clover_fan_control_t *fan = argv;
     unsigned int c = 0;
+    uint64_t t = 0;
 	int fan_error = 0;
 	int fan_error_max = opt_clover_fan_error_max_ms;
 
@@ -830,6 +843,27 @@ static void *fan_control(void *argv)
 			if (!chain->enabled)
 				continue;
 
+			if (t % 100 == 0)
+			{
+				// maintain chip temp updating when network down and scanwork function blocked
+				float sum_temp = 0;
+				float max_temp = -999;
+				float min_temp = 999;
+				for (int j=0; j<chain->chip_count; j++)
+				{
+					clover_chip_t *chip = &chain->chips[j];
+
+					clover_get_temp(chain->spi_fd, chip->id, &chip->temp, chip->temp_offset, 4);
+
+					sum_temp += chip->temp;
+					max_temp = MAX(chip->temp, max_temp);
+					min_temp = MIN(chip->temp, min_temp);
+				}
+				chain->avg_temp = sum_temp / chain->chip_count;
+				chain->min_temp = min_temp;
+				chain->max_temp = max_temp;
+			}
+
 			sum += chain->avg_temp;
 			if (chain->avg_temp > max)
 				max = chain->avg_temp;
@@ -860,6 +894,8 @@ static void *fan_control(void *argv)
 			last_tmp = temp;
 			last_pwm = pwm;
 		}
+
+		t++;
 
 Continue:
 		cgsleep_ms(fan->pid.SampleTime);
