@@ -72,6 +72,7 @@ int opt_clover_spi_error_threshold = 100;
 int opt_yield_sampling_interval_ms = 1000;
 int opt_yield_sampling_window = 180;
 int opt_chain_power_limit = 800;
+extern bool no_work;
 
 static pthread_t fan_speed_sample_thread;
 static int fan_speed_sample_thread_quit = 0;
@@ -319,6 +320,15 @@ static void *voltage_control(void *v)
 	{
 		float sum = 0;
 		int count = 0;
+
+		cgsleep_ms(opt_clover_voltage_sample_interval_ms);
+
+		if (no_work)
+		{
+			chain->power->get_voltage(chain->power);
+			continue;
+		}
+
 		for (int row = 0;row<chain->voltage_levels;row++)
 		{
 			float level_sum = 0;
@@ -369,8 +379,6 @@ static void *voltage_control(void *v)
 				cgtime(&last);
 			}
 		}
-
-		cgsleep_ms(opt_clover_voltage_sample_interval_ms);
 	}
 	return NULL;
 }
@@ -381,6 +389,8 @@ static void *yield_sampling(void *v)
 	while (42)
 	{
 		cgsleep_ms(opt_yield_sampling_interval_ms);
+		if (no_work)
+			continue;
 
 		for (int i=0; i<chain->chip_count; i++)
 		{
@@ -491,7 +501,7 @@ static void *global_tuning(void *v)
 	{
 		cgsleep_ms(sample_time);
 
-		if (opt_clover_no_global_tuning)
+		if (opt_clover_no_global_tuning || no_work)
 			continue;
 
 		double sum = 0;
@@ -574,6 +584,8 @@ static void *core_tuning(void *v)
 	while(chain->enabled)
 	{
 		cgsleep_ms(500);
+		if (no_work)
+			continue;
 
 		//track the least closing core count
 		int min_closed_cores = 999;
