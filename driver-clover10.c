@@ -759,6 +759,7 @@ static void *fan_control(void *argv)
     int last_pwm = 0;
     clover_fan_control_t *fan = argv;
     unsigned int c = 0;
+    uint64_t t = 0;
 	int fan_error = 0;
 	int fan_error_max = opt_clover_fan_error_max_ms;
 
@@ -809,6 +810,27 @@ static void *fan_control(void *argv)
 			if (!chain->enabled)
 				continue;
 
+			if (t % 100 == 0)
+			{
+				// maintain chip temp updating when network down and scanwork function blocked
+				float sum_temp = 0;
+				float max_temp = -999;
+				float min_temp = 999;
+				for (int j=0; j<chain->chip_count; j++)
+				{
+					clover_chip_t *chip = &chain->chips[j];
+
+					clover_get_temp(chain->spi_fd, chip->id, &chip->temp, chip->temp_offset, 4);
+
+					sum_temp += chip->temp;
+					max_temp = MAX(chip->temp, max_temp);
+					min_temp = MIN(chip->temp, min_temp);
+				}
+				chain->avg_temp = sum_temp / chain->chip_count;
+				chain->min_temp = min_temp;
+				chain->max_temp = max_temp;
+			}
+
 			sum += chain->avg_temp;
 			if (chain->avg_temp > max)
 				max = chain->avg_temp;
@@ -839,6 +861,8 @@ static void *fan_control(void *argv)
 			last_tmp = temp;
 			last_pwm = pwm;
 		}
+
+		t++;
 
 Continue:
 		cgsleep_ms(fan->pid.SampleTime);
