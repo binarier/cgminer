@@ -1215,10 +1215,11 @@ static void clover10_detect(bool hotplug)
 				{
 					max_board_temp = chain->board_temp;
 				}
-				if (c++ % 10 == 0)
-					applog(LOG_WARNING, "board-%s temp %.1f C, target %.1f C", chain->name, max_board_temp, target_temp);
+				if (c % 10 == 0)
+					applog(LOG_WARNING, "board-%s temp %.1f C, target %.1f C", chain->name, chain->board_temp, target_temp);
 			}
 		}
+		c++;
 		cgsleep_ms(1000);
 	}while(max_board_temp > target_temp);
 
@@ -1321,6 +1322,10 @@ static void clover10_detect(bool hotplug)
 			add_cgpu(cgpu);
 
             LIGHT_HASH_LED(chain);
+		}
+		else
+		{
+			light_error_led();
 		}
 	}
 
