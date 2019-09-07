@@ -1323,6 +1323,10 @@ static void clover10_detect(bool hotplug)
 
             LIGHT_HASH_LED(chain);
 		}
+		else
+		{
+			light_error_led();
+		}
 	}
 
 	return;
