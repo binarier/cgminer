@@ -906,7 +906,7 @@ Continue:
     return NULL;
 }
 
-static bool clover10_bringup_chain(clover_chain_t *chain)
+static bool clover10_bringup_chain(clover_chain_t *chain, int voltage_mv, float adjust_threshold)
 {
 	applog(LOG_WARNING, "Powering on chain %s with voltage %d mV", chain->name, chain->startup_voltage_mv);
 
@@ -999,7 +999,7 @@ static bool clover10_bringup_chain(clover_chain_t *chain)
 				return false;
 			}
 
-			float thv = chain->startup_voltage_mv / 1000.0 * 1.05;
+			float thv = chain->startup_voltage_mv / 1000.0 * adjust_threshold;
 			if (chip->voltage > thv)
 			{
 				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, 0x1);
@@ -1285,34 +1285,43 @@ static void clover10_detect(bool hotplug)
 			continue;
 		}
 
-		bool chain_broughtup;
-		for (int retry = 0; retry < opt_clover_chain_retries; retry++)
+		bool chain_broughtup = false;
+		float thresholds[] = {1.05, 1.03, 1.01};
+		int retry = 0;
+
+		for (int j=0;(j<sizeof(thresholds)/sizeof(thresholds[0])) && !chain_broughtup;j++)
 		{
-			if (retry)
+			for (int i = 0; i < opt_clover_chain_retries; i++)
 			{
-				applog(LOG_ERR, "chain %s failed, retrying %d in %d seconds with new voltage %d mV", chain->name, retry, opt_clover_chain_retry_interval_s, chain->startup_voltage_mv);
-				chain->startup_voltage_mv += 10;
-				cgsleep_ms(opt_clover_chain_retry_interval_s * 1000);
-			}
-
-			if ((chain_broughtup = clover10_bringup_chain(chain)))
-				break;
-
-			gpio_set(chain->gpio_reset, true);
-			chain->power->enable(chain->power, false);
-
-			applog(LOG_WARNING, "chain %s init failed, current voltages:", chain->name);
-			for (int row=0;row<chain->voltage_levels;row++)
-			{
-				char line[200] = {0};
-				for (int col=0;col<chain->level_chips;col++)
+				if (retry)
 				{
-					clover_chip_t *chip = &chain->chips[row * chain->level_chips + col];
-					char buf[200] = {0};
-					sprintf(buf, "%.0f  ", chip->voltage * 1000);
-					strcat(line, buf);
+					applog(LOG_ERR, "chain %s failed, retrying %d in %d seconds with new voltage %d mV and threshold %.3f", chain->name, retry, opt_clover_chain_retry_interval_s, chain->startup_voltage_mv, thresholds[j]);
+					cgsleep_ms(opt_clover_chain_retry_interval_s * 1000);
 				}
-				applog(LOG_ERR, "%d: %s", row, line);
+
+				if ((chain_broughtup = clover10_bringup_chain(chain, chain->startup_voltage_mv + i * 10, thresholds[j])))
+				{
+					chain->startup_voltage_mv += i * 10;
+					break;
+				}
+
+				gpio_set(chain->gpio_reset, true);
+				chain->power->enable(chain->power, false);
+
+				applog(LOG_WARNING, "chain %s init failed, current voltages:", chain->name);
+				for (int row=0;row<chain->voltage_levels;row++)
+				{
+					char line[200] = {0};
+					for (int col=0;col<chain->level_chips;col++)
+					{
+						clover_chip_t *chip = &chain->chips[row * chain->level_chips + col];
+						char buf[200] = {0};
+						sprintf(buf, "%.0f  ", chip->voltage * 1000);
+						strcat(line, buf);
+					}
+					applog(LOG_ERR, "%d: %s", row, line);
+				}
+				retry++;
 			}
 		}
 
