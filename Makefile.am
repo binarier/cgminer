@@ -148,18 +148,24 @@ if HAS_KLONDIKE
 cgminer_SOURCES += driver-klondike.c
 endif
 
-if HAS_CLOVER10
-cgminer_SOURCES += driver-clover10.c driver-clover10-board.c driver-clover10.h PID_v1.c PID_v1.h
-cgminer_CPPFLAGS += -g
-
-if HAS_CLOVER_DRIVER
+if HAS_CLOVER_PLATFORM
 cgminer_LDADD += -L$(CLOVER_DRIVER)/build
-cgminer_CPPFLAGS += -I$(CLOVER_DRIVER)/src/libclover
+cgminer_CPPFLAGS += -I$(CLOVER_DRIVER)/src/libclover -O0 -g
+cgminer_SOURCES += PID_v1.c PID_v1.h clover-platform.h clover-platform-core.c clover-platform-fan.c clover-platform-voltage.c clover-platform-utils.c
+cgminer_LDADD += -lclover
 endif
 
+if HAS_CLOVER10
+cgminer_SOURCES += driver-clover10.c driver-clover10-board.c driver-clover10.h
 cgminer_LDADD += -lclover
+endif
 
+if HAS_C12
+cgminer_SOURCES += driver-c12.c driver-c12.h
+endif
 
+if HAS_ZYNQ8
+cgminer_SOURCES += driver-zynq8.c
 endif
 
 if HAS_COINTERRA

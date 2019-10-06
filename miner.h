@@ -257,6 +257,8 @@ static inline int fsync (int fd)
 	DRIVER_ADD_COMMAND(bitmineA1) \
 	DRIVER_ADD_COMMAND(blockerupter) \
 	DRIVER_ADD_COMMAND(clover10) \
+	DRIVER_ADD_COMMAND(c12) \
+	DRIVER_ADD_COMMAND(zynq8) \
 	DRIVER_ADD_COMMAND(cointerra) \
 	DRIVER_ADD_COMMAND(dragonmintT1) \
 	DRIVER_ADD_COMMAND(hashfast) \
@@ -1471,7 +1473,7 @@ struct work {
 	struct timeval	tv_work_found;
 	char		getwork_mode;
 
-#ifdef USE_CLOVER10
+#if defined(USE_CLOVER_PLATFORM) || defined (USE_CLOVER10)
 	uint8_t work_index;
 #endif
 };

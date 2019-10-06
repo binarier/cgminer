@@ -1,0 +1,1047 @@
+#include <fcntl.h>
+#include <linux/spi/spidev.h>
+#include <netinet/in.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <syslog.h>
+#include <unistd.h>
+#include <semaphore.h>
+#include <math.h>
+#include <dirent.h>
+
+#include "config.h"
+
+#include "logging.h"
+#include "miner.h"
+#include "spi-context.h"
+#include "util.h"
+#include "sha2.h"
+
+#include "clover-platform.h"
+
+int opt_clover_spi_speed = CLOVER_SPI_DEFAULT_SPEED;
+int opt_clover_chain_speed = CLOVER_SPI_DEFAULT_SPEED;
+int opt_clover_ntime_offset = 60;
+int opt_clover_update_interval = 60;
+int opt_clover_rx_fifo_length = 8;
+int opt_clover_device_diff = 128;
+int opt_clover_pool_interval_ms = 100;
+int opt_clover_device_freq = 520;
+float opt_clover_freq_bias = 0;		// greatest freq diff / target freq
+bool opt_clover_dump_work = false;
+int opt_clover_voltage_levels = 36;
+int opt_clover_level_chips = 3;
+int opt_clover_level_voltage_mv = 325;
+int opt_clover_level_voltage_start_mv = 400;
+int opt_clover_core_powerup_delay_ms = 10;
+int opt_clover_fan_min = 0;
+float opt_clover_target_temp = 70;
+int opt_clover_fan_speed_threshold = 100; /* rpm */
+char *opt_clover_status = NULL;
+int opt_clover_voltage_sample_interval_ms = 200;
+bool opt_clover_update_eeprom = false;
+float opt_clover_odd_level_adc_bias_mv = 3;
+float opt_clover_even_level_adc_bias_mv = 1.2;
+bool opt_clover_no_global_tuning = false;
+unsigned int opt_clover_closing_core = 150;
+float opt_clover_closing_voltage_bias = 0;
+uint32_t opt_clover_device_mask = 0xffffffff;
+float opt_clover_tuning_factor = 0.995;
+int opt_clover_chain_retries = 4;
+int opt_clover_chain_retry_interval_s = 3;
+int opt_clover_spi_error_threshold = 100;
+int opt_yield_sampling_interval_ms = 1000;
+int opt_yield_sampling_window = 180;
+int opt_chain_power_limit = 3200;
+int opt_power_i2c_bus = 1;
+extern bool no_work;
+
+int opt_core_tuning_interval_ms = 500;
+
+bool shot_running_led = false;
+
+#define RUNNING_LED "ctrl_led_green"
+#define ERROR_LED "ctrl_led_red"
+
+
+// hardware layout
+static clover_chain_t clover10_chains[] = {
+									//PG?                       PE?
+		{.name = "1",  .gpio_reset = 32 * 6 + 0, .gpio_plug = 32 * 4 + 1,		.spi_bus = 1,	.spi_cs = 0, .i2c_bus = 1, .led = "hash_led0", .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
+		{.name = "2",  .gpio_reset = 32 * 6 + 1, .gpio_plug = 32 * 4 + 3,       .spi_bus = 1,	.spi_cs = 1, .i2c_bus = 1, .led = "hash_led1", .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
+		{.name = "3",  .gpio_reset = 32 * 6 + 2, .gpio_plug = 32 * 4 + 5,		.spi_bus = 1,	.spi_cs = 2, .i2c_bus = 1, .led = "hash_led2", .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
+};
+
+static voltage_control_t g_voltage_control = {
+	.name = "global",
+	.pid_p = 20, .pid_i = 5, .pid_d = 0.5,
+	.min_voltage_mv = 11000, .max_voltage_mv = 16000,	//g1173
+	.chains = {
+		&clover10_chains[0], &clover10_chains[1], &clover10_chains[2], NULL,	//NULL for array guard
+	},
+	.ref_mutex = PTHREAD_MUTEX_INITIALIZER,
+};
+
+static clover_fan_control_t cooling_fans[] = {
+	{
+		.pwm_chip = 0, .pwm_id = 0, .inversed_polarity=true,
+		.fan_count = 2, .speed_counter = "/dev/gpio-counter", .magnatic_poles = 8,
+		.pid_p = 20, .pid_i = 1, .pid_d = 0.5,
+		.chains = {&clover10_chains[0], &clover10_chains[1], &clover10_chains[2], NULL,	} //NULL for array guard
+	},
+};
+
+
+static pthread_t g_voltage_thread;
+static pthread_t g_yield_sampling_thread;
+static power_control_t *g_power;
+
+static void _log(int prio, const char *fmt, ...) {
+	if (opt_debug || prio != LOG_DEBUG) {
+		if (use_syslog || opt_log_output || prio <= opt_log_level) {
+			char tmp42[LOGBUFSIZ];
+			va_list args;
+			va_start(args, fmt);
+			vsnprintf(tmp42, sizeof(tmp42), fmt, args);
+			va_end(args);
+			_applog(prio, tmp42, false);
+		}
+	}
+}
+
+static void *running_led_control(void *v)
+{
+	clover_led_set(ERROR_LED, "trigger", "none");
+	clover_led_set(RUNNING_LED, "trigger", "oneshot");
+	clover_led_set(RUNNING_LED, "invert", "1");
+
+	while(42)
+	{
+		if (shot_running_led)
+		{
+			clover_led_set(RUNNING_LED, "shot", "1");
+			shot_running_led = false;
+		}
+		cgsleep_ms(2000);
+	}
+	return NULL;
+}
+
+static inline void light_error_led()
+{
+	clover_led_set(ERROR_LED, "trigger", "timer");
+}
+
+static void *yield_sampling(void *v)
+{
+	clover_chain_t **chains = v;
+	while (42)
+	{
+		cgsleep_ms(opt_yield_sampling_interval_ms);
+		if (no_work)
+			continue;
+		for (clover_chain_t **p=chains; *p; p++)
+		{
+			clover_chain_t *chain = *p;
+
+			if (!chain->enabled)
+				continue;
+
+			for (int i=0; i<chain->chip_count; i++)
+			{
+				clover_chip_t *chip = &chain->chips[i];
+
+				int index = chip->yield_table_tail;//(chip->yield_table_head + chip->yield_table_length) % COUNTOF(chip->yield_table);
+				chip->yield_table[index].cores = CLOVER_CORES_PER_CHIP - chip->disabled_core_count;
+				chip->yield_table[index].diff1_nonces = chip->yield_diff1_nonces;
+
+				if (chip->yield_table_length < COUNTOF(chip->yield_table))
+					chip->yield_table_length++;
+
+				chip->yield_table_tail = (chip->yield_table_tail + 1) % COUNTOF(chip->yield_table);
+			}
+		}
+	}
+	return NULL;
+}
+
+static double yield_table_window(clover_chip_t *chip, clover_yield_item yield_table[], int yield_table_tail, int yield_table_length, int window)
+{
+	if (yield_table_length < window / 10)
+		return -1;
+
+	int length = COUNTOF(chip->yield_table);
+
+	uint64_t cores = 0;
+	int p = (yield_table_tail - 1 + length) % length;
+	uint64_t diff1_end = yield_table[p].diff1_nonces;
+	uint64_t diff1_start;
+	for (int j=0;j<MIN(yield_table_length - 1, window);j++)
+	{
+		cores += yield_table[p].cores;
+		p = (p - 1 + length) % length;
+	}
+	diff1_start = yield_table[p].diff1_nonces;	//the one just before the window start
+
+	uint64_t hashes = cores * CLOVER_MULTI_CORE_FACTOR * chip->device_freq * 1000000 * opt_yield_sampling_interval_ms / 1000;	//hashes in window
+	uint64_t diff1 = diff1_end - diff1_start;
+
+	if (hashes)
+		return 	(double)(diff1 << 32) / hashes;
+	else
+		return -1;
+}
+
+static void *global_tuning(void *v)
+{
+	voltage_control_t *vc = v;
+
+	RenameThreadF("global_tuning");
+
+	int tuning = 10;
+
+	applog(LOG_WARNING, "boosting power, opening %d quad-cores with interval of %d ms...", CLOVER_CORES_PER_CHIP - tuning,  opt_clover_core_powerup_delay_ms);
+
+	float voltage_step_mv = opt_clover_level_voltage_start_mv - opt_clover_level_voltage_mv;
+	voltage_step_mv /= CLOVER_CORES_PER_CHIP - tuning;
+	for (int i = 0;i< CLOVER_CORES_PER_CHIP - tuning;i++)
+	{
+		for (clover_chain_t **p = vc->chains; *p; p++)
+		{
+			clover_chain_t *chain = *p;
+			for (int col=0;chain->enabled && col<chain->level_chips;col++)
+			{
+				for (int row=0;chain->enabled && row<chain->voltage_levels;row++)
+				{
+					int j = row * chain->level_chips + col;
+					clover_chip_t *chip = &chain->chips[j];
+
+					if (!clover_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count - 1, true))
+					{
+						applog(LOG_WARNING, "[%s.%s] set coresfailed, ignored",chain->name, chip->name);
+						continue;
+					}
+					chip->disabled_core_count--;
+
+					if (!clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 1))
+					{
+						applog(LOG_WARNING, "[%s.%s] get voltage failed, ignored",chain->name, chip->name);
+						continue;
+					}
+
+					if (opt_clover_core_powerup_delay_ms > 0)
+						cgsleep_ms(opt_clover_core_powerup_delay_ms);
+				}
+			}
+		}
+		if (clover_voltage_running(vc))
+			applog(LOG_WARNING, "core %d started", i);
+		vc->pid.mySetpoint = opt_clover_level_voltage_start_mv - i * voltage_step_mv;
+		cgsleep_ms(5);
+	}
+	cgsleep_ms(1000);
+
+	struct timeval preheat_start;
+	cgtime(&preheat_start);
+    uint64_t c = 0;//to reduce log
+	while(clover_voltage_running(&g_voltage_control))
+	{
+		float avg_temp = 0;
+		int avg_count = 0;
+		for (clover_chain_t **p = vc->chains; *p; p++)
+		{
+			clover_chain_t *chain = *p;
+			if (chain->enabled)
+			{
+				avg_temp += chain->avg_temp;
+				avg_count++;
+			}
+		}
+		if (avg_count)
+			avg_temp /= avg_count;
+
+		if (c++ % 10 == 0)
+			applog(LOG_WARNING, "waiting for %.1f C to enter auto voltage control, current %.1f C", opt_clover_target_temp, avg_temp);
+		struct timeval now;
+		cgtime(&now);
+
+		if (tdiff(&now, &preheat_start) > 120 || avg_temp > opt_clover_target_temp)
+		{
+			zero_stats();
+			for (clover_chain_t **p = vc->chains; *p; p++)
+			{
+				clover_chain_t *chain = *p;
+				chain->preheating = false;
+			}
+			break;
+		}
+		cgsleep_ms(2000);
+	};
+
+	pthread_create(&g_yield_sampling_thread, NULL, yield_sampling, vc->chains);
+	applog(LOG_WARNING, "Starting auto voltage control");
+
+	PidType pid = {0};
+	int sample_time = 5000;
+	//use ID tunning, use slow approach to avoid power pike
+	// ki : 0.002 mV / second / percent
+    PID_init(&pid, 0, 0.002 * 100, 0.02, PID_Direction_Direct);
+    PID_SetOutputLimits(&pid, -30, 30);
+    PID_SetMode(&pid, PID_Mode_Automatic);
+    PID_SetSampleTime(&pid, sample_time);
+    pid.mySetpoint = opt_clover_tuning_factor;
+
+    c = 0;
+	while(clover_voltage_running(&g_voltage_control))
+	{
+		cgsleep_ms(sample_time);
+
+		if (opt_clover_no_global_tuning || no_work)
+			continue;
+
+		for (clover_chain_t **p = vc->chains; *p; p++)
+		{
+			clover_chain_t *chain = *p;
+
+			if (!chain->enabled)
+				continue;
+
+			double sum = 0;
+			int yield_count = 0;
+
+			for (int i=0;i<chain->chip_count;i++)
+			{
+				clover_chip_t *chip = &chain->chips[i];
+
+				//for sync snapshot
+				clover_yield_item yield_table[COUNTOF(chip->yield_table)];
+				int yield_table_tail;
+				int yield_table_length;
+
+				memcpy(yield_table, chip->yield_table, sizeof(yield_table));
+				yield_table_tail = chip->yield_table_tail;
+				yield_table_length = chip->yield_table_length;
+
+				chip->yield_short_term = yield_table_window(chip, yield_table, yield_table_tail, yield_table_length, opt_yield_sampling_window);
+				chip->yield_long_term = yield_table_window(chip, yield_table, yield_table_tail, yield_table_length, opt_yield_sampling_window * 3);
+
+
+				if (chip->yield_short_term >= 0)
+				{
+					sum += chip->yield_short_term;
+					yield_count++;
+				}
+			}
+
+			float current = vc->power->get_current(vc->power);
+			if (current > 0)
+			{
+				vc->power_current = current;
+			}
+
+			if (yield_count)
+			{
+				chain->tuning_diff1_yield = sum / yield_count;
+
+				pid.myInput = chain->tuning_diff1_yield;
+
+				PID_Compute(&pid);
+
+				float watt = vc->output_voltage_mv / 1000.0 * vc->power_current;
+
+				// not over power or lower voltage
+				if (watt <= opt_chain_power_limit || vc->pid.mySetpoint > opt_clover_level_voltage_mv + pid.myOutput)
+				{
+					vc->pid.mySetpoint = opt_clover_level_voltage_mv + pid.myOutput;
+
+					if (c++ % 5 == 0)
+						applog(LOG_WARNING, "global tuning : %.4f, %.4f, %.3f, %.2f", pid.myInput, pid.myOutput, vc->output_voltage_mv / 1000.0, vc->output_voltage_mv / 1000.0 * vc->power_current);
+				}
+			}
+		}
+	}
+	return NULL;
+}
+
+static void *core_tuning(void *v)
+{
+	clover_chain_t *chain = v;
+
+	RenameThreadF("core_tn_%s", chain->name);
+
+	while(chain->enabled)
+	{
+		cgsleep_ms(500);
+		if (no_work)
+			continue;
+
+		//track the least closing core count
+		int min_closed_cores = 999;
+
+		// calc the level bias
+		for (int row=0;row<chain->voltage_levels;row++)
+		{
+			float avg = 0;
+			int level_closed_cores = 0;
+			for (int col=0;col<chain->level_chips;col++)
+			{
+				int i = row * chain->level_chips + col;
+				avg += chain->chips[i].yield_long_term;
+				level_closed_cores += chain->chips[i].disabled_core_count;
+			}
+
+			avg /= chain->level_chips;
+
+			if (avg >= 0)
+			{
+				PidType *pid = &chain->level_bias_pid[row];
+				pid->myInput = avg;
+				PID_Compute(pid);
+				chain->level_bias[row] = pid->myOutput;
+//				applog(LOG_WARNING, "%.3f, %.3f", pid->myInput, pid->myOutput);
+			}
+
+//			chain->level_bias[row] = (avg - chain->avg_temp) * opt_clover_closing_voltage_bias / 1000;
+//			chain->level_bias[row] = MIN(chain->level_bias[row], 0.015);
+//			chain->level_bias[row] = MAX(chain->level_bias[row], -0.015);
+
+			if (level_closed_cores < min_closed_cores)
+				min_closed_cores = level_closed_cores;
+		}
+
+		if (min_closed_cores >= 1)
+			chain->tuning_disabling_count--;	//too many disabling cores
+
+		if (chain->tuning_disabling_count > 0)
+		{
+			//find min voltage level
+			int row = 0;
+			for (int i = 1;i < chain->voltage_levels;i++)
+			{
+				if (chain->level_voltages[i] + chain->level_bias[i] < chain->level_voltages[row] + chain->level_bias[row])
+					row = i;
+			}
+
+			//find least disabled chip
+			clover_chip_t *chip_row = chain->chips + (row * chain->level_chips);
+			int col = 0;
+			for (int i=1;i<chain->level_chips;i++)
+			{
+				if (chip_row[i].disabled_core_count < chip_row[col].disabled_core_count)
+					col = i;
+			}
+
+			clover_chip_t *chip = &chip_row[col];
+
+			if (clover_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count, false))
+			{
+				chip->disabled_core_count++;
+				chain->tuning_disabling_count--;
+				applog(LOG_INFO, "Disabling 1 core of chip %s-%s(%d.%d), balance:%d", chain->name, chip_row[col].name, row, col, chain->tuning_disabling_count);
+			}
+		}
+		else
+		{
+			//find max voltage level
+			int row = 0;
+			for (int i = 1;i < chain->voltage_levels;i++)
+			{
+				if (chain->level_voltages[i] + chain->level_bias[i] > chain->level_voltages[row] + chain->level_bias[row])
+					row = i;
+			}
+
+			//find most disabled chip
+			clover_chip_t *chip_row = chain->chips + (row * chain->level_chips);
+			int col = 0;
+			for (int i=1;i<chain->level_chips;i++)
+			{
+				if (chip_row[i].disabled_core_count > chip_row[col].disabled_core_count)
+					col = i;
+			}
+
+			clover_chip_t *chip = &chip_row[col];
+
+			if (chip->disabled_core_count == 0)
+			{
+				crlog(LOG_INFO, "no way to enable core for chain %s", chain->name);
+				chain->tuning_disabling_count++;
+				continue;
+			}
+
+			if (clover_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count - 1, true))
+			{
+				chip->disabled_core_count--;
+				chain->tuning_disabling_count++;
+				applog(LOG_INFO, "Enabling 1 core of chip %s-%s(%d.%d), balance:%d", chain->name, chip_row[col].name, row, col, chain->tuning_disabling_count);
+			}
+		}
+	}
+	return NULL;
+}
+
+static void *status_report(void *argv)
+{
+	volatile clover_chain_t *chain = argv;
+
+	RenameThreadF("status_rpt_%s", chain->name);
+
+	bool first = true;
+
+	while (chain->enabled)
+	{
+		//chip map
+		FILE *fp;
+		char buf[1000];
+		sprintf(buf, "%s-%s-map", opt_clover_status, chain->name);
+		fp = fopen(buf, "w");
+		if (!fp)
+		{
+			applog(LOG_ERR, "open file %s failed:%s", buf, strerror(errno));
+		}
+		else
+		{
+			double sum_hashpower = 0;
+			for (int row=0;row<chain->voltage_levels;row++)
+			{
+				clover_chip_t *r = chain->chips + row * chain->level_chips;
+				//TODO use iteration to respect chain->level_chips
+				fprintf(fp, "%d\t%.1f\t%.1f\t%5.2f\t%d\t%d\t", row,
+						chain->level_voltages[row] * 1000,
+						(r[0].temp + r[1].temp + r[2].temp)/3,
+						chain->level_bias[row] * 1000,
+						(r[0].yield_nonces + r[1].yield_nonces + r[2].yield_nonces),
+						r[0].disabled_core_count + r[1].disabled_core_count + r[2].disabled_core_count);
+				for (int col=0;col<chain->level_chips;col++)
+				{
+					clover_chip_t *chip = r + col;
+					float core_rate = (float)(CLOVER_CORES_PER_CHIP - chip->disabled_core_count) / CLOVER_CORES_PER_CHIP;
+					float hashpower = chip->device_freq * 1000000.0 * CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR * core_rate;
+					fprintf(fp, "R%-2dT%-2d  %3.0f  %3.1f  %3d  %3d  %3d  %3d  %6.2f%%  %6.2f%%|\t",
+							chip->rxfifo,
+							chip->txfifo,
+							chip->voltage * 1000,
+							chip->temp,
+							chip->temp_offset,
+							chip->device_freq,
+							chip->yield_nonces,
+							chip->disabled_core_count,
+							chip->yield_short_term * 100,
+							chip->yield_long_term * 100
+							);
+					sum_hashpower += hashpower;
+				}
+				fprintf(fp, "\n");
+			}
+
+			fprintf(fp, "Hashpower:%.0f MHz\tWU:%.2f\tyield:%.2lf%%\t%.3f V\t%.0f W\n", sum_hashpower / 1000000.0, sum_hashpower / 0xffffffffu / opt_clover_device_diff * 60,
+					chain->tuning_diff1_yield * 100 ,
+					g_voltage_control.output_voltage_mv / 1000.0,
+					g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current
+					);
+			fprintf(fp, "\n");
+
+			fclose(fp);
+		}
+
+		//tunning
+		sprintf(buf, "%s-%s-tuning.csv", opt_clover_status, chain->name);
+		if (first)
+			fp = fopen(buf, "w");
+		else
+			fp = fopen(buf, "a");
+		if (!fp)
+		{
+			applog(LOG_ERR, "open file %s failed:%s", buf, strerror(errno));
+		}
+		else
+		{
+			if (chain->tuning_diff1_yield > 0)
+				fprintf(fp, "%.1f, %.3f, %.1f, %.0f\n",
+						chain->tuning_diff1_yield * 100,
+						g_voltage_control.output_voltage_mv / 1000.0,
+						g_voltage_control.power_current,
+						g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current);
+
+			fclose(fp);
+		}
+
+		first = false;
+		cgsleep_ms(1000);
+	}
+	return NULL;
+}
+
+static void *global_monitor(void *v)
+{
+	int fan_error = 0;
+	cgsleep_ms(3000);
+	while (42)
+	{
+		for (int i=0;i<COUNTOF(cooling_fans);i++)
+		{
+			clover_fan_control_t *fan = &cooling_fans[i];
+			if (clover_fan_speed_is_low(fan))
+			{
+				fan_error++;
+
+				if (fan_error > 3000)	//TODO clarify
+				{
+					applog(LOG_ERR, "fan failure, exiting");
+		            cgevent_add(LOG_ERR, "shutdown due to fan-%d.%d error", fan->pwm_chip, fan->pwm_id);
+					clover_fan_shutdown(fan);
+					light_error_led();
+					kill_work();
+
+					break;
+				}
+			}
+			else
+			{
+				fan_error = false;
+			}
+		}
+	}
+	return NULL;
+}
+
+static void c12_detect(bool hotplug)
+{
+	if (hotplug)
+		return;
+
+	crcInit();
+	clover_driver_init(0);
+	crlog = _log;
+
+	g_power = power_init_g1303(opt_power_i2c_bus);
+	if (!g_power)
+	{
+		applog(LOG_ERR, "power init failed:%s", strerror(errno));
+		return;
+	}
+
+    for (int i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
+	{
+		clover_chain_t *chain = &clover10_chains[i];
+
+		clover_led_set(chain->led, "trigger", "none");
+
+        for (int j=0;j<COUNTOF(chain->level_bias_pid);j++)
+        {
+        	PidType *pid = &chain->level_bias_pid[j];
+        	// p: 5mV / 100%; 0.005 V / 100%;
+        	// i: 1mV / 60s ; 0.001 V / 60s = 0.001 V / (60 * 10) 100 ms
+        	PID_SetSampleTime(pid, opt_core_tuning_interval_ms);
+        	PID_init(pid, 0.005, 0.001 / 600 * 100 , 0, PID_Direction_Reverse); //per percent
+        	pid->mySetpoint = opt_clover_tuning_factor;
+        	PID_SetOutputLimits(pid, -0.015, 0.015);
+        	PID_SetMode(pid, PID_Mode_Automatic);
+        }
+    }
+
+	//init fan control
+    if (!clover_fan_init(cooling_fans, COUNTOF(cooling_fans)))
+		goto fail;
+
+    applog(LOG_WARNING, "wait for fans spinning up");
+    cgsleep_ms(1200);
+	for (int i=0;i<COUNTOF(cooling_fans);i++)
+	{
+		if (clover_fan_speed_is_low(&cooling_fans[i]))
+		{
+			applog(LOG_ERR, "fan speed is low, shutting down:%d", i);
+			cgevent_add(LOG_ERR, "miner disabled due to fan-%d.%d error", cooling_fans[i].pwm_chip, cooling_fans[i].pwm_id);
+			goto fail;
+		}
+	}
+
+	// setup chains, enabled chain at the end
+	if (!clover_setup_chains(clover10_chains, COUNTOF(clover10_chains)))
+		goto fail;
+
+	if (!clover_wait_for_cooling(clover10_chains, COUNTOF(clover10_chains), 35))
+		goto fail;
+
+
+	// start initializing, disable chain on error
+	int boot_voltage_mv = opt_clover_level_voltage_start_mv * opt_clover_voltage_levels;
+	applog(LOG_WARNING, "Brining up chains with voltage %d mV", boot_voltage_mv);
+	if (!g_power->set_voltage(g_power, boot_voltage_mv) ||
+		!g_power->set_timeout(g_power, 30) ||
+		!g_power->enable(g_power, true))
+	{
+		applog(LOG_ERR, "power up to %d mV failed :%s", boot_voltage_mv, strerror(errno));
+		goto fail;
+	}
+
+	//wait for power stable
+	cgsleep_ms(3000);
+
+	for (int i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
+	{
+		clover_chain_t *chain = &clover10_chains[i];
+
+		if (!chain->enabled)
+			continue;
+
+		bool chain_broughtup = false;
+		float thresholds[] = {1.05, 1.03, 1.01};
+		int retry = 0;
+
+		for (int j=0;(j<sizeof(thresholds)/sizeof(thresholds[0])) && !chain_broughtup;j++)
+		{
+			if (retry)
+			{
+				applog(LOG_ERR, "chain %s failed, retrying %d in %d seconds with new voltage %d mV and threshold %.3f", chain->name, retry, opt_clover_chain_retry_interval_s, chain->startup_voltage_mv, thresholds[j]);
+				cgsleep_ms(opt_clover_chain_retry_interval_s * 1000);
+			}
+
+			if ((chain_broughtup = clover_bringup_chain(chain, thresholds[j] * opt_clover_level_voltage_start_mv)))
+				break;
+
+			gpio_set(chain->gpio_reset, true);
+
+			applog(LOG_WARNING, "chain %s init failed, current voltages:", chain->name);
+			for (int row=0;row<chain->voltage_levels;row++)
+			{
+				char line[200] = {0};
+				for (int col=0;col<chain->level_chips;col++)
+				{
+					clover_chip_t *chip = &chain->chips[row * chain->level_chips + col];
+					char buf[200] = {0};
+					sprintf(buf, "%.0f  ", chip->voltage * 1000);
+					strcat(line, buf);
+				}
+				applog(LOG_ERR, "%d: %s", row, line);
+			}
+		}
+
+		if (!chain_broughtup)
+		{
+			applog(LOG_ERR, "chain %s failed, skipping", chain->name);
+			continue;
+		}
+
+		if (chain->eeprom_addr && opt_clover_update_eeprom)
+		{
+			clover_eeprom_write(chain, &chain->eeprom);
+		}
+	}
+
+	for (int i = 0; i < COUNTOF(cooling_fans); i++)
+	{
+		clover_fan_control_t *fan = &cooling_fans[i];
+		PID_SetMode(&fan->pid, PID_Mode_Automatic);
+	}
+
+	//do initial voltage read before voltage control thread starts
+	for (int i = 0; i < COUNTOF(clover10_chains); i++)
+	{
+		clover_chain_t *chain = &clover10_chains[i];
+		for (int j=0;chain->enabled && j<chain->chip_count;j++)
+		{
+			clover_chip_t *chip = &chain->chips[j];
+			if (!clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 1))
+			{
+				applog(LOG_WARNING, "read voltage of chip %s.%d failed", chain->name, chip->id);
+			}
+		}
+	}
+
+
+	for (int i = 0; i < COUNTOF(clover10_chains); i++)
+	{
+		clover_chain_t *chain = &clover10_chains[i];
+
+		if (chain->enabled)
+		{
+			//create cgpu for the chip
+			struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
+			cgpu->drv = &clover10_drv;
+			cgpu->name = chain->name;
+			cgpu->threads = 1;
+			cgpu->device_data = chain;
+			add_cgpu(cgpu);
+
+			clover_led_set(chain->led, "trigger", "default-on");
+		}
+		else
+		{
+			light_error_led();
+		}
+	}
+
+	cgsleep_ms(100);
+
+	g_voltage_control.power = g_power;
+	g_voltage_control.boot_output_mv = boot_voltage_mv;
+	g_voltage_control.boot_setpoint_mv = opt_clover_level_voltage_start_mv;
+	pthread_create(&g_voltage_thread, NULL, clover_voltage_control, &g_voltage_control);
+
+
+	static pthread_t led_thread, monitor_thread, tuning_thread;
+	pthread_create(&led_thread, NULL, running_led_control, NULL);
+	pthread_create(&monitor_thread, NULL, global_monitor, NULL);
+	pthread_create(&tuning_thread, NULL, global_tuning, &g_voltage_control);
+
+	return;
+
+	fail:
+	applog(LOG_ERR, "init failed, exiting");
+	if (g_power)
+		g_power->enable(g_power, false);
+	return;
+}
+
+bool c12_thread_init(struct thr_info *thr)
+{
+	struct cgpu_info *cgpu = thr->cgpu;
+	clover_chain_t *chain = cgpu->device_data;
+
+	clover_voltage_control_incref(&g_voltage_control);
+
+	if (opt_clover_status)
+	{
+		if (pthread_create(&chain->status_thread, NULL, status_report, chain))
+		{
+			applog(LOG_ERR, "failed to init status report thread:%s", strerror(errno));
+		}
+	}
+
+	chain->preheating = true;
+
+	pthread_create(&chain->tuning_core_thread, NULL, core_tuning, chain);
+
+	cgtime(&chain->init_time);
+	return true;
+}
+
+static int64_t c12_scanwork(struct thr_info *thr)
+{
+	struct cgpu_info *cgpu = thr->cgpu;
+	clover_chain_t *chain = cgpu->device_data;
+	static uint8_t subid_table[] = {0, 2, 4, 8};
+	static bool f = false;
+	int64_t hashes = 0;
+	applog(LOG_INFO, "Clover10 %s running scanwork", chain->name);
+
+	uint8_t i;
+
+	if (cgpu->shutdown)
+		return 0;
+
+	if (chain->spi_errors > opt_clover_spi_error_threshold)
+	{
+		applog(LOG_ERR, "chain %s failed too much (%d), disabling.", chain->name, chain->spi_errors);
+		chain->enabled = false;
+	}
+
+	if (!chain->enabled)
+		return -1;
+
+	uint8_t j;
+	float sum_temp = 0;
+	float max_temp = -999;
+	float min_temp = 999;
+	for (j=0; j<chain->chip_count; j++)
+	{
+		//long loop, so check shutdown flag
+		if (cgpu->shutdown)
+			return 0;
+
+		int32_t nonces = 0;
+		clover_chip_t *chip = &chain->chips[j];
+
+		if (!chip->enabled)
+			continue;
+
+		if (!clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 1))
+		{
+			applog(LOG_WARNING, "[%s.%s] get voltage failed, ignored",chain->name, chip->name);
+			chip->voltage = 0;
+			chain->spi_errors++;
+		}
+
+		int temp_raw;
+		if (!clover_update_fifo_status2(chain->spi_fd, chip->id, &chip->rxfifo, &chip->txfifo, &temp_raw))
+		{
+			applog(LOG_ERR, "update status for chip %s failed", chip->name);
+			chip->temp = 0;
+			chain->spi_errors++;
+			continue;
+		}
+		chip->temp = temp_raw - chip->temp_offset;
+		sum_temp += chip->temp;
+		max_temp = MAX(chip->temp, max_temp);
+		min_temp = MIN(chip->temp, min_temp);
+
+		for (i=0; i<chip->txfifo; i++)
+		{
+			clover_proto_result_t result;
+			if (!clover_read_nonce(chain->spi_fd, chip->id, &result))
+			{
+				applog(LOG_ERR, "read nonce from chip %s failed", chip->name);
+				chain->spi_errors++;
+				continue;
+			}
+
+			if (cgpu->last_nonce == result.nonce)
+			{
+				if (!chain->preheating)
+					applog(LOG_WARNING, "nonce duplicated[%08x]", result.nonce);
+				continue;
+			}
+			if (result.jobid >= CLOVER10_PENDING_WORKS)
+			{
+				if (!chain->preheating)
+					applog(LOG_ERR, "jobid invalid [%08x]", result.jobid);
+				continue;
+			}
+			if (result.subid >= CLOVER10_VMASK_NUM)
+			{
+				if (!chain->preheating)
+					applog(LOG_ERR, "subid invalid [%08x]", result.subid);
+				continue;
+			}
+
+			int j;
+			struct work *work = chip->works[result.jobid];
+			if (!work)
+				continue;
+			work->micro_job_id = subid_table[result.subid];
+			memcpy(work->data, &(work->pool->vmask_001[work->micro_job_id]), 4);
+			set_work_ntime(work, result.ntime);
+			uint8_t core_id = (result.nonce >> 26) * CLOVER_MULTI_CORE_FACTOR + result.subid;
+			if (core_id >= CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR)
+			{
+				applog(LOG_DEBUG, "invalid nonce of core id %d from chip %s.%s, nonce:%08x", core_id, chain->name, chip->name, result.nonce);
+			}
+			else if (!submit_nonce(thr, work, result.nonce))
+			{
+				applog(LOG_DEBUG, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
+				chip->name,
+				result.jobid,
+				result.subid,
+				result.nonce,
+				result.ntime);
+				chip->core_status[core_id] = 'X';
+			}
+			else
+			{
+				applog(LOG_INFO, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.jobid, result.subid, result.nonce, result.ntime, (int)share_diff(work), work->job_id);
+				nonces++;
+
+				chip->core_status[core_id] = '*';
+				chip->core_results[core_id] ++;
+				chip->yield_nonces++;
+
+				chip->yield_diff1_nonces += chip->device_diff;
+			}
+		}
+		hashes += ((int64_t)nonces << 32) * chip->device_diff;
+	}
+
+	chain->avg_temp = sum_temp / chain->chip_count;
+	chain->min_temp = min_temp;
+	chain->max_temp = max_temp;
+
+	if (hashes)
+		shot_running_led = true;
+
+	cgsleep_ms(10);
+
+	return hashes;
+}
+
+static void clover10_get_statline_before(char *buf, size_t len, struct cgpu_info *cgpu)
+{
+	clover_chain_t *chain = cgpu->device_data;
+
+	tailsprintf(buf, len, "%s %d D%d %dM %.1fC %.1f %.0f %.1f%%",
+		chain->name,
+		chain->chip_count,
+		opt_clover_device_diff,
+		opt_clover_device_freq,
+		chain->avg_temp,
+		chain->avg_voltage_mv,
+		g_voltage_control.pid.myOutput,
+		cooling_fans[0].pid.myOutput
+		);
+}
+
+static void c12_thread_shutdown(struct thr_info *thr)
+{
+    if ((thr != NULL) && (thr->cgpu != NULL)) {
+    	clover_chain_t *chain = thr->cgpu->device_data;
+    	chain->enabled = false;
+    	//pthread_mutex_lock(&chain->voltage_running_mutex);
+        applog(LOG_WARNING, "chain %s: power down", chain->name);
+        //delay for the threads
+        cgsleep_ms(600);
+//        if (chain->status_thread)
+//        	pthread_join(chain->status_thread, NULL);
+//        if (chain->tuning_core_thread)
+//        	pthread_join(chain->tuning_core_thread, NULL);
+		gpio_set(chain->gpio_reset, true);
+		if (clover_voltage_control_decref(&g_voltage_control) == 0)
+		{
+			if (g_power->enable(g_power, false))
+				applog(LOG_WARNING, "Main power down");
+
+		}
+		clover_led_set(chain->led, "trigger", "heartbeat");
+    }
+}
+
+static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
+{
+    struct api_data *root = NULL;
+    clover_chain_t *chain = (clover_chain_t *)cgpu->device_data;
+    char *enabled;
+	char buffer[16];
+
+    if (chain->enabled)
+        enabled = "Y";
+    else
+        enabled = "N";
+
+    root = api_add_string(root, "Chain Enabled", enabled, true);
+    root = api_add_int(root, "Chip Count", &chain->chip_count, false);
+    root = api_add_int(root, "Device Diff", &opt_clover_device_diff, false);
+    root = api_add_int(root, "Device Freq", &opt_clover_device_freq, false);
+    root = api_add_temp(root, "Temp Avg", &chain->avg_temp, false);
+    root = api_add_volts(root, "Voltage Avg", &chain->avg_voltage_mv, false);
+
+    clover_fan_control_t *fan = &cooling_fans[0];
+    root = api_add_temp(root, "Fan Duty", &fan->pid.myOutput, true);
+
+	for (int i = 0; i < fan->fan_count; i++)
+	{
+		snprintf(buffer, sizeof(buffer), "Fan%d Speed", i);
+		root = api_add_int(root, buffer, &fan->fan_speed[i], true);
+	}
+
+    return root;
+}
+
+struct device_drv clover10_drv = {
+	.drv_id = DRIVER_c12,
+	.dname = "C12",
+	.name = "C12",
+	.drv_detect = c12_detect,
+	.thread_init = c12_thread_init,
+	.hash_work = hash_queued_work,
+	.scanwork = c12_scanwork,
+	.queue_full = clover_queue_full,
+	.flush_work = clover_flush_work,
+	.get_statline_before = clover10_get_statline_before,
+	.min_diff = 1,
+	.thread_shutdown = c12_thread_shutdown,
+	.zero_stats = clover_zero_stats,
+    .get_api_stats = clover_api_stats
+};

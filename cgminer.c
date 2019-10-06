@@ -98,6 +98,10 @@ char *curly = ":D";
 #include "driver-clover10.h"
 #endif
 
+#ifdef USE_CLOVER_PLATFORM
+#include "clover-platform.h"
+#endif
+
 #ifdef USE_SP10
 #include "driver-spondoolies-sp10.h"
 #endif
@@ -1779,9 +1783,6 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITHOUT_ARG("--clover-dummy-power",
 				opt_set_bool, &opt_clover_dummy_power,
 				"use dummy power control"),
-		OPT_WITH_ARG("--clover-status",
-				 opt_set_charp, NULL, &opt_clover_status,
-				 "Status output file name"),
 		OPT_WITHOUT_ARG("--clover-update-eeprom",
 				opt_set_bool, &opt_clover_update_eeprom,
 				"force update eeprom, make sure board is in stable temperature status"),
@@ -1810,6 +1811,11 @@ static struct opt_table opt_config_table[] = {
 				opt_set_charp, NULL, &opt_clover_profile,
 				"miner running profile:performance, balance, efficiency"),
 
+#endif
+#ifdef USE_CLOVER_PLATFORM
+		OPT_WITH_ARG("--clover-status",
+				 opt_set_charp, NULL, &opt_clover_status,
+				 "Status output file name"),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",
@@ -4584,7 +4590,7 @@ static void __kill_work(void)
 
 	forcelog(LOG_DEBUG, "Shutting down mining threads");
 	for (i = 0; i < mining_threads; i++) {
-		forcelog(LOG_ERR, "Shutting %d", i);
+		forcelog(LOG_DEBUG, "Shutting %d", i);
 
 		struct cgpu_info *cgpu;
 
@@ -4595,7 +4601,7 @@ static void __kill_work(void)
 		if (!cgpu)
 			continue;
 
-		forcelog(LOG_ERR, "Shutting 2 %d", i);
+		forcelog(LOG_DEBUG, "Shutting 2 %d", i);
 		cgpu->shutdown = true;
 	}
 	sleep(1);

@@ -361,6 +361,33 @@ AC_ARG_WITH([clover-driver],
 AC_SUBST(CLOVER_DRIVER)
 AM_CONDITIONAL([HAS_CLOVER_DRIVER], [test x$CLOVER_DRIVER != xno])
 
+c12="no"
+AC_ARG_ENABLE([c12],
+	[AC_HELP_STRING([--enable-c12],[Compile support for C12 (default disabled)])],
+	[c12=$enableval]
+	)
+if test "x$c12" = xyes; then
+	AC_DEFINE([USE_C12], [1], [Defined to 1 if C12 support is wanted])
+	AC_DEFINE([USE_VMASK], [1], [Defined to 1 if version mask rolling is wanted])
+	AC_DEFINE([USE_CLOVER_PLATFORM], [1], [Defined to 1 if clover platform utils is used])
+	drivercount=x$drivercount
+fi
+AM_CONDITIONAL([HAS_C12], [test x$c12 = xyes])
+
+zynq8="no"
+AC_ARG_ENABLE([zynq8],
+	[AC_HELP_STRING([--enable-zynq8],[Compile support for Zynq SLT 8 (default disabled)])],
+	[zynq8=$enableval]
+	)
+if test "x$zynq8" = xyes; then
+	AC_DEFINE([USE_ZYNQ8], [1], [Defined to 1 if Zynq SLT 8 support is wanted])
+	AC_DEFINE([USE_VMASK], [1], [Defined to 1 if version mask rolling is wanted])
+	AC_DEFINE([USE_CLOVER_PLATFORM], [1], [Defined to 1 if clover platform utils is used])
+	drivercount=x$drivercount
+fi
+AM_CONDITIONAL([HAS_ZYNQ8], [test x$zynq8 = xyes])
+
+
 CLOVER_FPGA="no"
 AC_ARG_ENABLE([clover-fpga],
 	[AC_HELP_STRING([--enable-clover-fpga],[use clover FPGA])],
@@ -369,6 +396,8 @@ AC_ARG_ENABLE([clover-fpga],
 if test "x$cloverfpga" = xyes; then
 	AC_DEFINE([USE_CLOVER_FPGA], [1], [Defined to 1 if Clover FPGA is used])
 fi
+
+AM_CONDITIONAL([HAS_CLOVER_PLATFORM], [test "x$c12$zynq8$cloverfpga" != "xnonono"])
 
 
 cointerra="no"
@@ -901,6 +930,12 @@ else
 	echo "  Clover10.ASICs.......: Disabled"
 fi
 
+if test "x$c12" = xyes; then
+	echo "  C12.Clover.ASICs.....: Enabled"
+else
+	echo "  C12.Clover.ASICs.....: Disabled"
+fi
+
 if test "x$cointerra" = xyes; then
 	echo "  Cointerra.ASICs......: Enabled"
 else
@@ -975,7 +1010,7 @@ else
 fi
 
 #Add any new device to this, along with a no on the end of the test
-if test "x$avalon$avalon2$avalon4$avalon7$avalon_miner$bab$bflsc$bitforce$bitfury$bitfury16$blockerupter$clover10$hashfast$hashratio$icarus$klondike$knc$modminer$drillbit$minion$cointerra$bitmine_A1$ants1$ants2$ants3$sp10$sp30$dragonmint_t1" = xnononononononononononononononononononononononononononono; then
+if test "x$avalon$avalon2$avalon4$avalon7$avalon_miner$bab$bflsc$bitforce$bitfury$bitfury16$blockerupter$clover10$c12$hashfast$hashratio$icarus$klondike$knc$modminer$drillbit$minion$cointerra$bitmine_A1$ants1$ants2$ants3$sp10$sp30$dragonmint_t1" = xnonononononononononononononononononononononononononononono; then
 	echo
 	AC_MSG_ERROR([No mining devices configured in])
 	echo
