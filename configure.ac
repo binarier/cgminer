@@ -361,6 +361,13 @@ AC_ARG_WITH([clover-driver],
 AC_SUBST(CLOVER_DRIVER)
 AM_CONDITIONAL([HAS_CLOVER_DRIVER], [test x$CLOVER_DRIVER != xno])
 
+CLOVER_DEBUG="no"
+AC_ARG_ENABLE([cdebug],
+	[AC_HELP_STRING([--enable-clover-debug],[Compile with -O0 and -g (default disabled)])],
+	[cdebug=$enableval]
+	)
+AM_CONDITIONAL([HAS_CLOVER_DEBUG], [test x$cdebug = xyes])
+
 c12="no"
 AC_ARG_ENABLE([c12],
 	[AC_HELP_STRING([--enable-c12],[Compile support for C12 (default disabled)])],
@@ -374,18 +381,18 @@ if test "x$c12" = xyes; then
 fi
 AM_CONDITIONAL([HAS_C12], [test x$c12 = xyes])
 
-zynq8="no"
-AC_ARG_ENABLE([zynq8],
-	[AC_HELP_STRING([--enable-zynq8],[Compile support for Zynq SLT 8 (default disabled)])],
-	[zynq8=$enableval]
+slt2008="no"
+AC_ARG_ENABLE([slt2008],
+	[AC_HELP_STRING([--enable-slt2008],[Compile support for Zynq SLT 2008 (default disabled)])],
+	[slt2008=$enableval]
 	)
-if test "x$zynq8" = xyes; then
-	AC_DEFINE([USE_ZYNQ8], [1], [Defined to 1 if Zynq SLT 8 support is wanted])
+if test "x$slt2008" = xyes; then
+	AC_DEFINE([USE_SLT2008], [1], [Defined to 1 if Zynq SLT 2008 support is wanted])
 	AC_DEFINE([USE_VMASK], [1], [Defined to 1 if version mask rolling is wanted])
 	AC_DEFINE([USE_CLOVER_PLATFORM], [1], [Defined to 1 if clover platform utils is used])
 	drivercount=x$drivercount
 fi
-AM_CONDITIONAL([HAS_ZYNQ8], [test x$zynq8 = xyes])
+AM_CONDITIONAL([HAS_SLT2008], [test x$slt2008 = xyes])
 
 
 CLOVER_FPGA="no"
@@ -397,7 +404,7 @@ if test "x$cloverfpga" = xyes; then
 	AC_DEFINE([USE_CLOVER_FPGA], [1], [Defined to 1 if Clover FPGA is used])
 fi
 
-AM_CONDITIONAL([HAS_CLOVER_PLATFORM], [test "x$c12$zynq8$cloverfpga" != "xnonono"])
+AM_CONDITIONAL([HAS_CLOVER_PLATFORM], [test "x$c12$slt2008$cloverfpga" != "xnonono"])
 
 
 cointerra="no"
@@ -936,6 +943,12 @@ else
 	echo "  C12.Clover.ASICs.....: Disabled"
 fi
 
+if test "x$slt2008" = xyes; then
+	echo "  SLT2008.Clover.ASICs.: Enabled"
+else
+	echo "  SLT2008.Clover.ASICs.: Disabled"
+fi
+
 if test "x$cointerra" = xyes; then
 	echo "  Cointerra.ASICs......: Enabled"
 else
@@ -1010,7 +1023,7 @@ else
 fi
 
 #Add any new device to this, along with a no on the end of the test
-if test "x$avalon$avalon2$avalon4$avalon7$avalon_miner$bab$bflsc$bitforce$bitfury$bitfury16$blockerupter$clover10$c12$hashfast$hashratio$icarus$klondike$knc$modminer$drillbit$minion$cointerra$bitmine_A1$ants1$ants2$ants3$sp10$sp30$dragonmint_t1" = xnonononononononononononononononononononononononononononono; then
+if test "x$avalon$avalon2$avalon4$avalon7$avalon_miner$bab$bflsc$bitforce$bitfury$bitfury16$blockerupter$clover10$c12$slt2008$hashfast$hashratio$icarus$klondike$knc$modminer$drillbit$minion$cointerra$bitmine_A1$ants1$ants2$ants3$sp10$sp30$dragonmint_t1" = xnononononononononononononononononononononononononononononono; then
 	echo
 	AC_MSG_ERROR([No mining devices configured in])
 	echo

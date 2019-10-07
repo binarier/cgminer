@@ -120,6 +120,11 @@ struct _clover_chain
 	int eeprom_addr;
 	int board_temp_addr;
 	int i2c_bus;
+#if defined(USE_SLT2008)
+	int gpio_base;
+	uint8_t power_addr;
+	uint8_t power_channel;
+#endif
 
 	int chip_count;
 	int voltage_levels;
@@ -148,6 +153,9 @@ struct _clover_chain
 	float min_temp;
 	float max_temp;
 	float board_temp;
+#if defined(USE_SLT2008)
+	power_control_t *power;
+#endif
 
 	//tuning
 	int tuning_disabling_count;	//quad-core count

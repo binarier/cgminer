@@ -10,7 +10,8 @@ bool clover_setup_chains(clover_chain_t chains[], int count)
 	{
 		clover_chain_t *chain = &chains[i];
 
-		clover_led_set(chain->led, "trigger", "none");
+		if (chain->led)
+			clover_led_set(chain->led, "trigger", "none");
 
 		if ((opt_clover_device_mask & (1<<i)) == 0)
 		{
@@ -180,7 +181,7 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv)
 
 			cgsleep_ms(1);
 
-			if (!opt_clover_update_eeprom)
+			if (!opt_clover_update_eeprom && chain->eeprom_addr)
 			{
 				chip->temp_offset = (int)chain->eeprom.temp_offsets[row * chain->level_chips + col] + 200;
 			}
@@ -198,6 +199,7 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv)
 				}
 				chain->eeprom.temp_offsets[row * chain->level_chips + col] = chip->temp_offset - 200;
 			}
+			applog(LOG_WARNING, "offset:%d", chip->temp_offset);
 
 			if (!clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 2))
 			{

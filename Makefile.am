@@ -150,9 +150,13 @@ endif
 
 if HAS_CLOVER_PLATFORM
 cgminer_LDADD += -L$(CLOVER_DRIVER)/build
-cgminer_CPPFLAGS += -I$(CLOVER_DRIVER)/src/libclover -O0 -g
+cgminer_CPPFLAGS += -I$(CLOVER_DRIVER)/src/libclover
 cgminer_SOURCES += PID_v1.c PID_v1.h clover-platform.h clover-platform-core.c clover-platform-fan.c clover-platform-voltage.c clover-platform-utils.c
 cgminer_LDADD += -lclover
+endif
+
+if HAS_CLOVER_DEBUG
+cgminer_CPPFLAGS += -O0 -g
 endif
 
 if HAS_CLOVER10
@@ -161,11 +165,11 @@ cgminer_LDADD += -lclover
 endif
 
 if HAS_C12
-cgminer_SOURCES += driver-c12.c driver-c12.h
+cgminer_SOURCES += driver-c12.c
 endif
 
-if HAS_ZYNQ8
-cgminer_SOURCES += driver-zynq8.c
+if HAS_SLT2008
+cgminer_SOURCES += driver-slt2008.c
 endif
 
 if HAS_COINTERRA
