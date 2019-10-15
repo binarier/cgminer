@@ -30,7 +30,7 @@ bool clover_read_board_temp(clover_chain_t *chain, float *temp)
     }
     else
     {
-    	char input[200];
+    	char input[600];
     	if (n < 3)
     	{
     		applog(LOG_WARNING, "hwmon file not found");
