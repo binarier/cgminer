@@ -166,10 +166,12 @@ endif
 
 if HAS_C12
 cgminer_SOURCES += driver-c12.c
+cgminer_CPPFLAGS += -DCLOVER_C10V35R1
 endif
 
 if HAS_SLT2008
 cgminer_SOURCES += driver-slt2008.c
+cgminer_CPPFLAGS += -DCLOVER_C10V35R4
 endif
 
 if HAS_COINTERRA
