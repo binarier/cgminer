@@ -97,6 +97,7 @@ typedef struct
 	int yield_table_length;
 	double yield_short_term;
 	double yield_long_term;
+	bool yield_warned;
 } clover_chip_t;
 
 typedef struct

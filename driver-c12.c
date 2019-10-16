@@ -101,6 +101,8 @@ static pthread_t g_voltage_thread;
 static pthread_t g_yield_sampling_thread;
 static power_control_t *g_power;
 
+static void *core_tuning(void *v);
+
 static void _log(int prio, const char *fmt, ...) {
 	if (opt_debug || prio != LOG_DEBUG) {
 		if (use_syslog || opt_log_output || prio <= opt_log_level) {
@@ -197,6 +199,26 @@ static double yield_table_window(clover_chip_t *chip, clover_yield_item yield_ta
 		return -1;
 }
 
+static void voltage_check(clover_chain_t *chain)
+{
+	float sum = 0, avg;
+	for (int i=0;i<chain->chip_count;i++)
+	{
+		sum += chain->chips[i].voltage;
+	}
+	avg = sum / chain->chip_count;
+
+	for (int i=0;i<chain->chip_count;i++)
+	{
+		clover_chip_t *chip = &chain->chips[i];
+		if (fabs((chip->voltage - avg) / avg) > 0.06)
+		{
+			applog(LOG_WARNING, "Chip %s.%d POWER EXCEPTION, %.0fmV/%.0fmV", chain->name, chip->id, chip->voltage * 1000, avg * 1000);
+			cgevent_add(LOG_WARNING, "Chip %s.%d POWER EXCEPTION, %.0fmV/%.0fmV", chain->name, chip->id, chip->voltage * 1000, avg * 1000);
+		}
+	}
+}
+
 static void *global_tuning(void *v)
 {
 	voltage_control_t *vc = v;
@@ -283,7 +305,15 @@ static void *global_tuning(void *v)
 		cgsleep_ms(2000);
 	};
 
+	voltage_check(chain);
+
 	pthread_create(&g_yield_sampling_thread, NULL, yield_sampling, vc->chains);
+	for (int i=0;i<COUNTOF(clover10_chains);i++)
+	{
+		clover_chain_t *chain = &clover10_chains[i];
+		pthread_create(&chain->tuning_core_thread, NULL, core_tuning, chain);
+	}
+
 	applog(LOG_WARNING, "Starting auto voltage control");
 
 	PidType pid = {0};
@@ -336,6 +366,13 @@ static void *global_tuning(void *v)
 					sum += chip->yield_short_term;
 					yield_count++;
 				}
+
+				if (!chip->yield_warned && chip->yield_long_term >= 0 && chip->yield_long_term < 0.2 && total_secs > 500)
+				{
+					applog(LOG_WARNING, "Chip %s.%d YIELD EXCEPTION, %.2f%%", chain->name, chip->id, chip->yield_long_term * 100);
+					cgevent_add(LOG_WARNING, "Chip %s.%d YIELD EXCEPTION, %.2f%%", chain->name, chip->id, chip->yield_long_term * 100);
+					chip->yield_warned = true;
+				}
 			}
 
 			float current = vc->power->get_current(vc->power);
@@ -382,6 +419,7 @@ static void *core_tuning(void *v)
 
 		//track the least closing core count
 		int min_closed_cores = 999;
+		int total_closed_cores = 0;
 
 		// calc the level bias
 		for (int row=0;row<chain->voltage_levels;row++)
@@ -394,6 +432,7 @@ static void *core_tuning(void *v)
 				avg += chain->chips[i].yield_long_term;
 				level_closed_cores += chain->chips[i].disabled_core_count;
 			}
+			total_closed_cores += level_closed_cores;
 
 			avg /= chain->level_chips;
 
@@ -419,30 +458,33 @@ static void *core_tuning(void *v)
 
 		if (chain->tuning_disabling_count > 0)
 		{
-			//find min voltage level
-			int row = 0;
-			for (int i = 1;i < chain->voltage_levels;i++)
+			if (total_closed_cores < chain->chip_count * CLOVER_CORES_PER_CHIP / 20)	//5% allowed
 			{
-				if (chain->level_voltages[i] + chain->level_bias[i] < chain->level_voltages[row] + chain->level_bias[row])
-					row = i;
-			}
+				//find min voltage level
+				int row = 0;
+				for (int i = 1;i < chain->voltage_levels;i++)
+				{
+					if (chain->level_voltages[i] + chain->level_bias[i] < chain->level_voltages[row] + chain->level_bias[row])
+						row = i;
+				}
 
-			//find least disabled chip
-			clover_chip_t *chip_row = chain->chips + (row * chain->level_chips);
-			int col = 0;
-			for (int i=1;i<chain->level_chips;i++)
-			{
-				if (chip_row[i].disabled_core_count < chip_row[col].disabled_core_count)
-					col = i;
-			}
+				//find least disabled chip
+				clover_chip_t *chip_row = chain->chips + (row * chain->level_chips);
+				int col = 0;
+				for (int i=1;i<chain->level_chips;i++)
+				{
+					if (chip_row[i].disabled_core_count < chip_row[col].disabled_core_count)
+						col = i;
+				}
 
-			clover_chip_t *chip = &chip_row[col];
+				clover_chip_t *chip = &chip_row[col];
 
-			if (clover_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count, false))
-			{
-				chip->disabled_core_count++;
-				chain->tuning_disabling_count--;
-				applog(LOG_INFO, "Disabling 1 core of chip %s-%s(%d.%d), balance:%d", chain->name, chip_row[col].name, row, col, chain->tuning_disabling_count);
+				if (clover_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count, false))
+				{
+					chip->disabled_core_count++;
+					chain->tuning_disabling_count--;
+					applog(LOG_INFO, "Disabling 1 core of chip %s-%s(%d.%d), balance:%d", chain->name, chip_row[col].name, row, col, chain->tuning_disabling_count);
+				}
 			}
 		}
 		else
@@ -814,8 +856,6 @@ bool c12_thread_init(struct thr_info *thr)
 	}
 
 	chain->preheating = true;
-
-	pthread_create(&chain->tuning_core_thread, NULL, core_tuning, chain);
 
 	cgtime(&chain->init_time);
 	return true;
