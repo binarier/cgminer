@@ -32,11 +32,11 @@ int opt_clover_update_interval = 60;
 int opt_clover_rx_fifo_length = 8;
 int opt_clover_device_diff = 4;
 int opt_clover_pool_interval_ms = 100;
-int opt_clover_device_freq = 100;
+int opt_clover_device_freq = 500;
 float opt_clover_freq_bias = 0;		// greatest freq diff / target freq
 bool opt_clover_dump_work = false;
-int opt_clover_voltage_levels = 36;
-int opt_clover_level_chips = 3;
+int opt_clover_voltage_levels = 1;
+int opt_clover_level_chips = 1;
 int opt_clover_level_voltage_mv = 350;
 int opt_clover_level_voltage_start_mv = 400;
 int opt_clover_core_powerup_delay_ms = 10;
@@ -63,6 +63,8 @@ int opt_core_tuning_interval_ms = 500;
 
 bool shot_running_led = false;
 
+char *opt_clover_clk0="0xffffffff";
+char *opt_clover_clk1="0x001fffff";
 
 #define PS_GPIO_BASE 906
 #define PL_GPIO_BASE (PS_GPIO_BASE + 54)
@@ -73,8 +75,8 @@ bool shot_running_led = false;
 #define SITE_GPIO_V18_EN	3
 #define SITE_GPIO_ADC_CS	4
 #define SITE_GPIO_IO_DIR	5
-#define SITE_GPIO_RVSD0		6
-#define SITE_GPIO_RVSD1		7
+#define SITE_GPIO_CFG		6
+#define SITE_GPIO_CFG_OUT	7
 #define SITE_GPIO_SPI_MISO	8
 #define SITE_GPIO_SPI_MOSI	9
 #define SITE_GPIO_SPI_SCK	10
@@ -169,6 +171,22 @@ void drain_spi(clover_chain_t *chain)
 	}
 }
 
+static bool powerup(clover_chain_t *chain, int voltage_mv)
+{
+	return 	gpio_set(chain->gpio_reset, true) &&
+			chain->power->enable(chain->power, true) &&
+			chain->power->set_voltage(chain->power, voltage_mv) &&
+			gpio_set(chain->gpio_base + SITE_GPIO_V18_EN, true) &&
+			gpio_set(chain->gpio_reset, false);
+}
+
+static bool powerdown(clover_chain_t *chain)
+{
+	return gpio_set(chain->gpio_reset, true) &&
+			gpio_set(chain->gpio_base + SITE_GPIO_V18_EN, false) &&
+			chain->power->enable(chain->power, false);
+}
+
 static void slt2008_detect(bool hotplug)
 {
 	if (hotplug)
@@ -178,23 +196,12 @@ static void slt2008_detect(bool hotplug)
 	clover_driver_init(0);
 	crlog = _log;
 
+	crlog(LOG_WARNING, "SLT2008 detect device");
+
 	//power setup
 	for (int i = 0; i<COUNTOF(clover_chains); i++)
 	{
 		clover_chain_t *chain = &clover_chains[i];
-		chain->power = power_init_tps53681(chain->i2c_bus, chain->power_addr, 0, NULL);
-
-		if (!chain->power ||
-			!chain->power->enable(chain->power, true)||
-			!chain->power->set_voltage(chain->power, opt_clover_level_voltage_mv))
-
-		{
-			applog(LOG_ERR, "chain %s power init failed", chain->name);
-			goto fail;
-		}
-
-		chain->board_temp = 24;
-
 
 		zynq_spi_t *zynq_ctrl = SPICTL(chain->spi_bus);
 		zynq_ctrl->sys &= ~CLOVER_ZYNQ_SYS_IODIR;
@@ -203,13 +210,21 @@ static void slt2008_detect(bool hotplug)
 		if (!gpio_init_output(chain->gpio_base + SITE_GPIO_RST, true, true)||
 			!gpio_init_input(chain->gpio_base + SITE_GPIO_RST_OUT,	true)||
 			!gpio_init_output(chain->gpio_base + SITE_GPIO_FC, false, true)||
-			!gpio_init_output(chain->gpio_base + SITE_GPIO_V18_EN, false, true)||
-			!gpio_init_output(chain->gpio_base + SITE_GPIO_IO_DIR, false, true))
+			!gpio_init_output(chain->gpio_base + SITE_GPIO_V18_EN, false, false)||
+			!gpio_init_output(chain->gpio_base + SITE_GPIO_CFG, false, false)||
+			!gpio_init_output(chain->gpio_base + SITE_GPIO_IO_DIR, false, false))
+		{
+			applog(LOG_ERR, "chain %s gpio init failed", chain->name);
+			goto fail;
+		}
+
+		chain->power = power_init_tps53681(chain->i2c_bus, chain->power_addr, 0, NULL);
+
+		if (!chain->power)
 		{
 			applog(LOG_ERR, "chain %s power init failed", chain->name);
 			goto fail;
 		}
-
 		drain_spi(chain);
 	}
 
@@ -224,14 +239,23 @@ static void slt2008_detect(bool hotplug)
 		if (!chain->enabled)
 			continue;
 
+
+		if (!powerup(chain, opt_clover_level_voltage_mv))
+		{
+			applog(LOG_ERR, "chain %s power up failed", chain->name);
+			chain->enabled = false;
+			continue;
+		}
+
+		chain->board_temp = 24;
+
 		drain_spi(chain);
 
 		chain->enabled = clover_bringup_chain(chain, opt_clover_level_voltage_mv * 2);	//no threshold needed
 
 		if (!chain->enabled)
 		{
-			gpio_set(chain->gpio_reset, true);
-			chain->power->enable(chain->power, false);
+			powerdown(chain);
 			applog(LOG_ERR, "chain %s failed, closing", chain->name);
 		}
 		else
@@ -254,10 +278,9 @@ static void slt2008_detect(bool hotplug)
 	{
 		clover_chain_t *chain = &clover_chains[i];
 
-		if (!chain->power)
+		if (chain->power)
 		{
-			chain->power->enable(chain->power, false);
-			gpio_set(chain->gpio_base + SITE_GPIO_V18_EN, false);
+			powerdown(chain);
 		}
 	}
 	return;
@@ -268,16 +291,44 @@ bool slt2008_thread_init(struct thr_info *thr)
 	struct cgpu_info *cgpu = thr->cgpu;
 	clover_chain_t *chain = cgpu->device_data;
 
+	uint32_t clk0 = strtoul(opt_clover_clk0, NULL, 0);
+	uint32_t clk1 = strtoul(opt_clover_clk1, NULL, 0);
+
 	for (int i=0;i<chain->chip_count;i++)
 	{
+		clover_chip_t *chip = &chain->chips[i];
+//		clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, 0xffffffff);
+//		clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, 0x1FFFFF);
+
+//		clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, 0xFC000000);
+//		clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, 0x1FFFFF);
+
+		applog(LOG_WARNING, "use clk0 mask %08X, clk1 mask %08X", clk0, clk1);
+
+		uint32_t mask0 = 0;
+		uint32_t mask1 = 0;
 		for (int j=0;j<CLOVER_CORES_PER_CHIP;j++)
 		{
-			clover_chip_t *chip = &chain->chips[i];
-			if (!clover_enable_core(chain->spi_fd, chip->id, j, true))
+			if (j < 32)
 			{
-				applog(LOG_ERR, "enable chip %s.%d core %d failed", chain->name, chip->id, j);
+				mask0 <<= 1;
+				if (clk0 & (1<<j))
+				{
+					mask0 |= 1;
+				}
+				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, mask0);
 			}
-			cgsleep_ms(5);
+			else
+			{
+				mask1 <<= 1;
+				if (clk1 & (1<<(j-32)))
+				{
+					mask1 |= 1;
+				}
+				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, mask1);
+			}
+			usleep(20 * 1000);
+			crlog(LOG_WARNING, "core %d opened", j);
 		}
 	}
 
@@ -383,11 +434,11 @@ static int64_t slt2008_scanwork(struct thr_info *thr)
 			uint8_t core_id = (result.nonce >> 26) * CLOVER_MULTI_CORE_FACTOR + result.subid;
 			if (core_id >= CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR)
 			{
-				applog(LOG_DEBUG, "invalid nonce of core id %d from chip %s.%s, nonce:%08x", core_id, chain->name, chip->name, result.nonce);
+				applog(LOG_WARNING, "invalid nonce of core id %d from chip %s.%s, nonce:%08x", core_id, chain->name, chip->name, result.nonce);
 			}
 			else if (!submit_nonce(thr, work, result.nonce))
 			{
-				applog(LOG_DEBUG, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
+				applog(LOG_WARNING, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
 				chip->name,
 				result.jobid,
 				result.subid,
@@ -397,7 +448,7 @@ static int64_t slt2008_scanwork(struct thr_info *thr)
 			}
 			else
 			{
-				applog(LOG_INFO, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.jobid, result.subid, result.nonce, result.ntime, (int)share_diff(work), work->job_id);
+				applog(LOG_WARNING, "Submitted result from chip %s [%02x-%02x-%08x-%08x] of diff %d, %s", chip->name, result.jobid, result.subid, result.nonce, result.ntime, (int)share_diff(work), work->job_id);
 				nonces++;
 
 				chip->core_status[core_id] = '*';
@@ -426,13 +477,18 @@ static void clover10_get_statline_before(char *buf, size_t len, struct cgpu_info
 {
 	clover_chain_t *chain = cgpu->device_data;
 
-	tailsprintf(buf, len, "%s %d D%d %dM %dmV %.1fC",
+	tailsprintf(buf, len, "%s %d D%d %dM %dmV %.1fC T%dR%d %d %d",
 		chain->name,
 		chain->chip_count,
 		opt_clover_device_diff,
 		opt_clover_device_freq,
 		opt_clover_level_voltage_mv,
-		chain->avg_temp);
+		chain->avg_temp,
+		chain->chips[0].txfifo,
+		chain->chips[0].rxfifo,
+		chain->chips[0].temp_offset,
+		(int)(chain->chips[0].voltage * 1000)
+		);
 }
 
 static void slt2008_thread_shutdown(struct thr_info *thr)

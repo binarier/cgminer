@@ -246,4 +246,6 @@ extern int opt_clover_fan_speed_threshold;
 extern int opt_clover_fan_pwm_khz;
 extern int opt_clover_fan_min;
 extern char *opt_clover_profile;
+extern char *opt_clover_clk0;
+extern char *opt_clover_clk1;
 #endif

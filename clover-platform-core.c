@@ -151,31 +151,57 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv)
 		{
 			clover_chip_t *chip = &chain->chips[row * chain->level_chips + col];
 			applog(LOG_INFO, "setting up chip %s", chip->name);
-			if (!clover_set_pll(chain->spi_fd, chip->id, (int)(chip->device_freq)))
+			if (!clover_set_testmode(chain->spi_fd, chip->id, false))
+			{
+				applog(LOG_WARNING, "chip %s set testmode failed, ignored", chip->name);
+				return false;
+			}
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 1, (int)(chip->device_freq)))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				return false;
 			}
-			if (!clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_SYSTEM, CLOVER_MASK_SYSTEM_SOFT_RESET | CLOVER_MASK_SYSTEM_PLL_OUTPUT))
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, (int)(chip->device_freq)))
 			{
-				applog(LOG_WARNING, "chip %s soft reset failed, ignored", chip->name);
+				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				return false;
 			}
-
+			if (!clover_switch_pll(chain->spi_fd, chip->id, 0))
+			{
+				applog(LOG_WARNING, "chip %s switch pll failed, ignored", chip->name);
+				return false;
+			}
+			if (!clover_pll_output(chain->spi_fd, chip->id, true))
+			{
+				applog(LOG_WARNING, "chip %s set pll output failed, ignored", chip->name);
+				return false;
+			}
+//			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, (int)(chip->device_freq)))
+//			{
+//				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
+//				return false;
+//			}
 			if (!clover_set_difficulty(chain->spi_fd, chip->id, chip->device_diff))
 			{
 				applog(LOG_WARNING, "chip %s set difficulty failed, ignored", chip->name);
 				return false;
 			}
+			if (!clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_NTIME, opt_clover_ntime_offset))
+			{
+				applog(LOG_WARNING, "chip %s set ntime offset failed, ignored", chip->name);
+				return false;
+			}
+
+			clover_set_adc_channel(chain->spi_fd, chip->id, 3);
 
 			if (!clover_enable_sensors(chain->spi_fd, chip->id, CLOVER_SENSORS_TEMP|CLOVER_SENSORS_VOLTAGE, true))
 			{
 				applog(LOG_WARNING, "chip %s enable sensors failed, ignored", chip->name);
 				return false;
 			}
-			if (!clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_NTIME, opt_clover_ntime_offset))
+			if (!clover_soft_reset(chain->spi_fd, chip->id))
 			{
-				applog(LOG_WARNING, "chip %s set ntime offset failed, ignored", chip->name);
+				applog(LOG_WARNING, "chip %s soft reset failed, ignored", chip->name);
 				return false;
 			}
 
@@ -199,6 +225,9 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv)
 				}
 				chain->eeprom.temp_offsets[row * chain->level_chips + col] = chip->temp_offset - 200;
 			}
+
+			chip->temp_offset = CLOVER10_DEFAULT_TEMP_OFFSET;
+
 			applog(LOG_WARNING, "offset:%d", chip->temp_offset);
 
 			if (!clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 2))
