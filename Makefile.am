@@ -166,7 +166,7 @@ endif
 
 if HAS_C12
 cgminer_SOURCES += driver-c12.c
-cgminer_CPPFLAGS += -DCLOVER_C10V35R1
+cgminer_CPPFLAGS += -DCLOVER_C10V35R4
 endif
 
 if HAS_SLT2008

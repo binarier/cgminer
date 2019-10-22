@@ -1831,6 +1831,9 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-clk1-mask",
 				opt_set_charp, opt_show_charp, &opt_clover_clk1,
 				"clk1 mask"),
+		OPT_WITH_ARG("--clover-startup-voltage",
+					opt_set_uintval, opt_show_intval, &opt_clover_level_voltage_start_mv,
+					 "Set startup chip voltage in mV"),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",

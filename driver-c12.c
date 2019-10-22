@@ -40,8 +40,8 @@ int opt_clover_level_voltage_mv = 325;
 int opt_clover_level_voltage_start_mv = 400;
 int opt_clover_core_powerup_delay_ms = 10;
 int opt_clover_fan_min = 0;
-float opt_clover_target_temp = 70;
-int opt_clover_fan_speed_threshold = 100; /* rpm */
+float opt_clover_target_temp = 60;
+int opt_clover_fan_speed_threshold = 0; /* rpm */
 char *opt_clover_status = NULL;
 int opt_clover_voltage_sample_interval_ms = 200;
 bool opt_clover_update_eeprom = false;
@@ -51,7 +51,7 @@ bool opt_clover_no_global_tuning = false;
 unsigned int opt_clover_closing_core = 150;
 float opt_clover_closing_voltage_bias = 0;
 uint32_t opt_clover_device_mask = 0xffffffff;
-float opt_clover_tuning_factor = 0.995;
+float opt_clover_tuning_factor = 0.95;
 int opt_clover_chain_retries = 4;
 int opt_clover_chain_retry_interval_s = 3;
 int opt_clover_spi_error_threshold = 100;
@@ -65,16 +65,21 @@ int opt_core_tuning_interval_ms = 500;
 
 bool shot_running_led = false;
 
+char *opt_clover_clk0="0xffffffff";
+char *opt_clover_clk1="0x001fffff";
+
+uint64_t opt_clks;
+
 #define RUNNING_LED "ctrl_led_green"
 #define ERROR_LED "ctrl_led_red"
 
 
 // hardware layout
 static clover_chain_t clover10_chains[] = {
-									//PG?                       PE?
-		{.name = "1",  .gpio_reset = 32 * 6 + 0, .gpio_plug = 32 * 4 + 1,		.spi_bus = 1,	.spi_cs = 0, .i2c_bus = 1, .led = "hash_led0", .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
-		{.name = "2",  .gpio_reset = 32 * 6 + 1, .gpio_plug = 32 * 4 + 3,       .spi_bus = 1,	.spi_cs = 1, .i2c_bus = 1, .led = "hash_led1", .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
-		{.name = "3",  .gpio_reset = 32 * 6 + 2, .gpio_plug = 32 * 4 + 5,		.spi_bus = 1,	.spi_cs = 2, .i2c_bus = 1, .led = "hash_led2", .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
+		{.name = "1",  .gpio_reset = 32 * 6 + 0, .gpio_cfg = 32 * 6 + 4, .gpio_plug = 32 * 4 + 1,		.spi_bus = 1,	.spi_cs = 0, .i2c_bus = 1, .led = "hash_led0", .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
+		{.name = "2",  .gpio_reset = 32 * 6 + 1, .gpio_cfg = 32 * 6 + 5, .gpio_plug = 32 * 4 + 3,       .spi_bus = 1,	.spi_cs = 1, .i2c_bus = 1, .led = "hash_led1", .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
+		{.name = "3",  .gpio_reset = 32 * 6 + 2, .gpio_cfg = 32 * 6 + 6, .gpio_plug = 32 * 4 + 5,		.spi_bus = 1,	.spi_cs = 2, .i2c_bus = 1, .led = "hash_led2", .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
+		{.name = "4",  .gpio_reset = 32 * 6 + 3, .gpio_cfg = 32 * 6 + 7, .gpio_plug = 32 * 4 + 7,		.spi_bus = 1,	.spi_cs = 3, .i2c_bus = 1, .led = "hash_led3", .eeprom_addr = 0x53, .board_temp_addr = 0x4b,},
 };
 
 static voltage_control_t g_voltage_control = {
@@ -138,6 +143,17 @@ static inline void light_error_led()
 {
 	clover_led_set(ERROR_LED, "trigger", "timer");
 }
+
+static bool c12_enable_core(int spi_fd, uint8_t chip_id, uint8_t core_id, bool enable)
+{
+	//patch
+	if (((opt_clks >> core_id) & 1) == 0)
+	{
+		enable = false;
+	}
+	return clover_enable_core(spi_fd, chip_id, core_id, enable);
+}
+
 
 static void *yield_sampling(void *v)
 {
@@ -243,7 +259,8 @@ static void *global_tuning(void *v)
 					int j = row * chain->level_chips + col;
 					clover_chip_t *chip = &chain->chips[j];
 
-					if (!clover_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count - 1, true))
+//					if (!clover_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count - 1, ((uint64_t)1 << i) & clks))
+					if (!c12_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count - 1, true))
 					{
 						applog(LOG_WARNING, "[%s.%s] set coresfailed, ignored",chain->name, chip->name);
 						continue;
@@ -305,7 +322,7 @@ static void *global_tuning(void *v)
 		cgsleep_ms(2000);
 	};
 
-	voltage_check(chain);
+	//voltage_check(chain);
 
 	pthread_create(&g_yield_sampling_thread, NULL, yield_sampling, vc->chains);
 	for (int i=0;i<COUNTOF(clover10_chains);i++)
@@ -479,7 +496,7 @@ static void *core_tuning(void *v)
 
 				clover_chip_t *chip = &chip_row[col];
 
-				if (clover_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count, false))
+				if (c12_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count, false))
 				{
 					chip->disabled_core_count++;
 					chain->tuning_disabling_count--;
@@ -515,7 +532,7 @@ static void *core_tuning(void *v)
 				continue;
 			}
 
-			if (clover_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count - 1, true))
+			if (c12_enable_core(chain->spi_fd, chip->id, chip->disabled_core_count - 1, true))
 			{
 				chip->disabled_core_count--;
 				chain->tuning_disabling_count++;
@@ -660,7 +677,12 @@ static void c12_detect(bool hotplug)
 	clover_driver_init(0);
 	crlog = _log;
 
+	uint32_t clk0 = strtoul(opt_clover_clk0, NULL, 0);
+	uint32_t clk1 = strtoul(opt_clover_clk1, NULL, 0);
+	opt_clks = (uint64_t)clk1 << 32 | clk0;
+
 	g_power = power_init_g1303(opt_power_i2c_bus);
+//	g_power = power_init_g1173hi(opt_power_i2c_bus, 0);
 	if (!g_power)
 	{
 		applog(LOG_ERR, "power init failed:%s", strerror(errno));
@@ -743,7 +765,7 @@ static void c12_detect(bool hotplug)
 				cgsleep_ms(opt_clover_chain_retry_interval_s * 1000);
 			}
 
-			if ((chain_broughtup = clover_bringup_chain(chain, thresholds[j] * opt_clover_level_voltage_start_mv)))
+			if ((chain_broughtup = clover_bringup_chain(chain, thresholds[j] * opt_clover_level_voltage_start_mv, true)))
 				break;
 
 			gpio_set(chain->gpio_reset, true);

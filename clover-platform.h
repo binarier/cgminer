@@ -117,6 +117,7 @@ struct _clover_chain
 	int spi_speed;
 	int gpio_reset;
 	int gpio_plug;
+	int gpio_cfg;
 	char *led;
 	int eeprom_addr;
 	int board_temp_addr;
@@ -204,7 +205,7 @@ bool clover_voltage_running(voltage_control_t *vc);
 
 bool clover_setup_chains(clover_chain_t chains[], int count);
 bool clover_wait_for_cooling(clover_chain_t chains[], int count, float target_temp);
-bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv);
+bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool bypass_pll24m);
 void clover_flush_work(struct cgpu_info *cgpu);
 bool clover_queue_full(struct cgpu_info *cgpu);
 void clover_zero_stats(struct cgpu_info *cgpu);
