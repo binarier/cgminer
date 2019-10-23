@@ -1997,7 +1997,7 @@ static void minerconfig(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __
 
 	root = api_add_int(root, "ASC Count", &asccount, false);
 	root = api_add_int(root, "PGA Count", &pgacount, false);
-	
+
 #if defined(HAVE_CAMP) && !defined(HAVE_CAMP_DEBUG)
     pool_count = total_pools;
     if (camp->hiddenPoolSet) {
@@ -3282,7 +3282,7 @@ static int itemstats(struct io_data *io_data, int i, char *id, struct cgminer_st
 	root = api_add_timeval(root, "Max", &(stats->getwork_wait_max), false);
 	root = api_add_timeval(root, "Min", &(stats->getwork_wait_min), false);
 
-#ifdef USE_CLOVER10
+#if defined(USE_CLOVER10) || defined(USE_C12)
     if (cgpu) {
         char *enabled;
         char *status;
@@ -3296,7 +3296,7 @@ static int itemstats(struct io_data *io_data, int i, char *id, struct cgminer_st
             enabled = (char *)NO;
 
         status = (char *)status2str(cgpu->status);
-    
+
         root = api_add_string(root, "Chain ID", cgpu->name, false);
         root = api_add_string(root, "Name", cgpu->drv->name, false);
         root = api_add_string(root, "Enabled", enabled, false);
@@ -3325,7 +3325,7 @@ static int itemstats(struct io_data *io_data, int i, char *id, struct cgminer_st
         root = api_add_percent(root, "Device Rejected%", &rejp, false);
         root = api_add_elapsed(root, "Device Elapsed", &(dev_runtime), false);
     }
-#endif /* USE_CLOVER10 */
+#endif /* USE_CLOVER10 || USE_C12 */
 
 	if (pool_stats) {
 		root = api_add_uint32(root, "Pool Calls", &(pool_stats->getwork_calls), false);
@@ -4178,7 +4178,7 @@ static void startcamp(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char
     }
 
     camp->start = 1;
-    
+
 	message(io_data, MSG_CAMP, 0, NULL, isjson);
 }
 
