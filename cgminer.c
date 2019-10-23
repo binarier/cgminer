@@ -1813,6 +1813,9 @@ static struct opt_table opt_config_table[] = {
 
 #endif
 #ifdef USE_CLOVER_PLATFORM
+		OPT_WITH_ARG("--clover-encore-delay",
+					opt_set_uintval, opt_show_intval, &opt_clover_core_powerup_delay_ms,
+					 "Set encore delay in ms"),
 		OPT_WITH_ARG("--clover-status",
 				 opt_set_charp, NULL, &opt_clover_status,
 				 "Status output file name"),
