@@ -51,7 +51,7 @@ bool opt_clover_no_global_tuning = false;
 unsigned int opt_clover_closing_core = 150;
 float opt_clover_closing_voltage_bias = 0;
 uint32_t opt_clover_device_mask = 0xffffffff;
-float opt_clover_tuning_factor = 0.95;
+float opt_clover_tuning_factor = 0.99;
 int opt_clover_chain_retries = 4;
 int opt_clover_chain_retry_interval_s = 3;
 int opt_clover_spi_error_threshold = 100;
@@ -149,7 +149,7 @@ static bool c12_enable_core(int spi_fd, uint8_t chip_id, uint8_t core_id, bool e
 	//patch
 	if (((opt_clks >> core_id) & 1) == 0)
 	{
-		applog(LOG_WARNING, "skipping core enablement %d/%d/%d/%d", spi_fd, chip_id, core_id, enable);
+		applog(LOG_DEBUG, "skipping core enablement %d/%d/%d/%d", spi_fd, chip_id, core_id, enable);
 		enable = false;
 	}
 	return clover_enable_core(spi_fd, chip_id, core_id, enable);
@@ -242,11 +242,12 @@ static void *global_tuning(void *v)
 
 	RenameThreadF("global_tuning");
 
-	int tuning = 3;
+	int tuning = 5;
 
 	applog(LOG_WARNING, "boosting power, opening %d quad-cores with interval of %d ms...", CLOVER_CORES_PER_CHIP - tuning,  opt_clover_core_powerup_delay_ms);
 
-	float voltage_step_mv = opt_clover_level_voltage_start_mv - opt_clover_level_voltage_mv;
+	float start_mv = opt_clover_level_voltage_mv * 1.1;
+	float voltage_step_mv = start_mv - opt_clover_level_voltage_mv;
 	voltage_step_mv /= CLOVER_CORES_PER_CHIP - tuning;
 	for (int i = 0;i< CLOVER_CORES_PER_CHIP - tuning;i++)
 	{
@@ -280,7 +281,7 @@ static void *global_tuning(void *v)
 		}
 		if (clover_voltage_running(vc))
 			applog(LOG_WARNING, "core %d started", i);
-		vc->pid.mySetpoint = opt_clover_level_voltage_start_mv - i * voltage_step_mv;
+		vc->pid.mySetpoint = start_mv - i * voltage_step_mv;
 		cgsleep_ms(5);
 	}
 	cgsleep_ms(1000);
@@ -690,9 +691,18 @@ static void c12_detect(bool hotplug)
 	uint32_t clk0 = strtoul(opt_clover_clk0, NULL, 0);
 	uint32_t clk1 = strtoul(opt_clover_clk1, NULL, 0);
 	opt_clks = (uint64_t)clk1 << 32 | clk0;
+	int n = 0;
+	for (int i=0;i<CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR;i++)
+	{
+		if (opt_clks & (1<<i))
+		{
+			n++;
+		}
+	}
+	opt_clover_tuning_factor *= (float)n/CLOVER_CORES_PER_CHIP / CLOVER_MULTI_CORE_FACTOR;
+	applog(LOG_ERR, "use global factor %.4f", opt_clover_tuning_factor);
 
 	g_power = power_init_g1303(opt_power_i2c_bus);
-//	g_power = power_init_g1173hi(opt_power_i2c_bus, 0);
 	if (!g_power)
 	{
 		applog(LOG_ERR, "power init failed:%s", strerror(errno));
