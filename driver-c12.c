@@ -40,7 +40,7 @@ int opt_clover_level_voltage_mv = 325;
 int opt_clover_level_voltage_start_mv = 400;
 int opt_clover_core_powerup_delay_ms = 10;
 int opt_clover_fan_min = 0;
-float opt_clover_target_temp = 60;
+float opt_clover_target_temp = 70;
 int opt_clover_fan_speed_threshold = 0; /* rpm */
 char *opt_clover_status = NULL;
 int opt_clover_voltage_sample_interval_ms = 200;
@@ -58,7 +58,7 @@ int opt_clover_spi_error_threshold = 100;
 int opt_yield_sampling_interval_ms = 1000;
 int opt_yield_sampling_window = 180;
 int opt_chain_power_limit = 3200;
-int opt_power_i2c_bus = 1;
+int opt_power_i2c_bus = 0;
 extern bool no_work;
 
 int opt_core_tuning_interval_ms = 500;
@@ -76,10 +76,10 @@ uint64_t opt_clks;
 
 // hardware layout
 static clover_chain_t clover10_chains[] = {
-		{.name = "1",  .gpio_reset = 32 * 6 + 0, .gpio_cfg = 32 * 6 + 4, .gpio_plug = 32 * 4 + 1,		.spi_bus = 1,	.spi_cs = 0, .i2c_bus = 1, .led = "hash_led0", .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
-		{.name = "2",  .gpio_reset = 32 * 6 + 1, .gpio_cfg = 32 * 6 + 5, .gpio_plug = 32 * 4 + 3,       .spi_bus = 1,	.spi_cs = 1, .i2c_bus = 1, .led = "hash_led1", .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
-		{.name = "3",  .gpio_reset = 32 * 6 + 2, .gpio_cfg = 32 * 6 + 6, .gpio_plug = 32 * 4 + 5,		.spi_bus = 1,	.spi_cs = 2, .i2c_bus = 1, .led = "hash_led2", .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
-		{.name = "4",  .gpio_reset = 32 * 6 + 3, .gpio_cfg = 32 * 6 + 7, .gpio_plug = 32 * 4 + 7,		.spi_bus = 1,	.spi_cs = 3, .i2c_bus = 1, .led = "hash_led3", .eeprom_addr = 0x53, .board_temp_addr = 0x4b,},
+		{.name = "1",  .gpio_reset = 32 * 6 + 0, .gpio_cfg = 32 * 6 + 4, .gpio_plug = 32 * 4 + 1,		.spi_bus = 1,	.spi_cs = 0, .i2c_bus = 0, .led = "hash_led0", .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
+		{.name = "2",  .gpio_reset = 32 * 6 + 1, .gpio_cfg = 32 * 6 + 5, .gpio_plug = 32 * 4 + 3,       .spi_bus = 1,	.spi_cs = 1, .i2c_bus = 0, .led = "hash_led1", .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
+		{.name = "3",  .gpio_reset = 32 * 6 + 2, .gpio_cfg = 32 * 6 + 6, .gpio_plug = 32 * 4 + 5,		.spi_bus = 1,	.spi_cs = 2, .i2c_bus = 0, .led = "hash_led2", .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
+		{.name = "4",  .gpio_reset = 32 * 6 + 3, .gpio_cfg = 32 * 6 + 7, .gpio_plug = 32 * 4 + 7,		.spi_bus = 1,	.spi_cs = 3, .i2c_bus = 0, .led = "hash_led3", .eeprom_addr = 0x53, .board_temp_addr = 0x4b,},
 };
 
 static voltage_control_t g_voltage_control = {
@@ -241,7 +241,7 @@ static void *global_tuning(void *v)
 
 	RenameThreadF("global_tuning");
 
-	int tuning = 10;
+	int tuning = 3;
 
 	applog(LOG_WARNING, "boosting power, opening %d quad-cores with interval of %d ms...", CLOVER_CORES_PER_CHIP - tuning,  opt_clover_core_powerup_delay_ms);
 
