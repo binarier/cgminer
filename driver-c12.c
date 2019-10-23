@@ -1078,6 +1078,7 @@ static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
     root = api_add_int(root, "Device Freq", &opt_clover_device_freq, false);
     root = api_add_temp(root, "Temp Avg", &chain->avg_temp, false);
     root = api_add_volts(root, "Voltage Avg", &chain->avg_voltage_mv, false);
+    root = api_add_volts(root, "Voltage", &g_voltage_control.output_voltage_mv, true);
 
     clover_fan_control_t *fan = &cooling_fans[0];
     root = api_add_temp(root, "Fan Duty", &fan->pid.myOutput, true);
