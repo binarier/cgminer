@@ -57,7 +57,7 @@ int opt_clover_chain_retry_interval_s = 3;
 int opt_clover_spi_error_threshold = 100;
 int opt_yield_sampling_interval_ms = 1000;
 int opt_yield_sampling_window = 180;
-int opt_chain_power_limit = 3200;
+int opt_chain_power_limit = 2800;
 int opt_power_i2c_bus = 0;
 extern bool no_work;
 
@@ -339,7 +339,8 @@ static void *global_tuning(void *v)
 	//use ID tunning, use slow approach to avoid power pike
 	// ki : 0.002 mV / second / percent
     PID_init(&pid, 0, 0.002 * 100, 0.02, PID_Direction_Direct);
-    PID_SetOutputLimits(&pid, -20, 20);
+//    PID_SetOutputLimits(&pid, -20, 20);
+    PID_SetOutputLimits(&pid, -5, 5);
     PID_SetMode(&pid, PID_Mode_Automatic);
     PID_SetSampleTime(&pid, sample_time);
     pid.mySetpoint = opt_clover_tuning_factor;
@@ -692,15 +693,15 @@ static void c12_detect(bool hotplug)
 	uint32_t clk1 = strtoul(opt_clover_clk1, NULL, 0);
 	opt_clks = (uint64_t)clk1 << 32 | clk0;
 	int n = 0;
-	for (int i=0;i<CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR;i++)
+	for (int i=0;i<CLOVER_CORES_PER_CHIP;i++)
 	{
-		if (opt_clks & (1<<i))
+		if ((opt_clks >> i) & 1)
 		{
 			n++;
 		}
 	}
-	opt_clover_tuning_factor *= (float)n/CLOVER_CORES_PER_CHIP / CLOVER_MULTI_CORE_FACTOR;
-	applog(LOG_ERR, "use global factor %.4f", opt_clover_tuning_factor);
+	opt_clover_tuning_factor *= (float)n/CLOVER_CORES_PER_CHIP;
+	applog(LOG_ERR, "use global factor %d/%.4f", n, opt_clover_tuning_factor);
 
 	g_power = power_init_g1303(opt_power_i2c_bus);
 	if (!g_power)
@@ -1037,7 +1038,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 
 	cgsleep_ms(10);
 
-	return hashes;
+	return (double)hashes * 1.14;
 }
 
 static void clover10_get_statline_before(char *buf, size_t len, struct cgpu_info *cgpu)
