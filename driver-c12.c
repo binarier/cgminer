@@ -1038,7 +1038,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 
 	cgsleep_ms(10);
 
-	return (double)hashes * 1.14;
+	return (double)hashes * 1.21;
 }
 
 static void clover10_get_statline_before(char *buf, size_t len, struct cgpu_info *cgpu)
