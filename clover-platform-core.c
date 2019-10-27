@@ -135,7 +135,7 @@ bool clover_wait_for_cooling(clover_chain_t chains[], int count, float target_te
 	return true;
 }
 
-bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool bypass_pll24m)
+bool clover_bringup_chain(clover_chain_t *chain, int init_freq, int adjust_threshold_mv, bool bypass_pll24m)
 {
 	if (!gpio_set(chain->gpio_reset, true))
 	{
@@ -177,12 +177,15 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool b
 				return false;
 			}
 
-			if (!clover_set_pll_n(chain->spi_fd, chip->id, 1, (int)(chip->device_freq)))
+			if (init_freq == 0)
+				init_freq = chip->device_freq;
+
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 1, init_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				return false;
 			}
-			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, (int)(chip->device_freq)))
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, init_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				return false;
@@ -192,6 +195,11 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool b
 				applog(LOG_WARNING, "chip %s switch pll failed, ignored", chip->name);
 				return false;
 			}
+//			if (!clover_enable_pll_n(chain->spi_fd, chip->id, 1, false))
+//			{
+//				applog(LOG_WARNING, "chip %s disable pll 1 failed, ignored", chip->name);
+//				return false;
+//			}
 			if (!clover_pll_output(chain->spi_fd, chip->id, true))
 			{
 				applog(LOG_WARNING, "chip %s set pll output failed, ignored", chip->name);

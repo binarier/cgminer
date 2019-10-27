@@ -58,6 +58,7 @@ int opt_clover_chain_retry_interval_s = 3;
 int opt_clover_spi_error_threshold = 100;
 int opt_yield_sampling_interval_ms = 1000;
 int opt_yield_sampling_window = 180;
+int opt_clover_startup_freq = 100;
 
 int opt_core_tuning_interval_ms = 500;
 
@@ -251,7 +252,7 @@ static void slt2008_detect(bool hotplug)
 
 		drain_spi(chain);
 
-		chain->enabled = clover_bringup_chain(chain, opt_clover_level_voltage_mv * 2);	//no threshold needed
+		chain->enabled = clover_bringup_chain(chain, opt_clover_startup_freq, opt_clover_level_voltage_mv * 2, true);	//no threshold needed
 
 		if (!chain->enabled)
 		{
@@ -293,44 +294,57 @@ bool slt2008_thread_init(struct thr_info *thr)
 
 	uint32_t clk0 = strtoul(opt_clover_clk0, NULL, 0);
 	uint32_t clk1 = strtoul(opt_clover_clk1, NULL, 0);
-
+//	uint64_t opt_clks = (uint64_t)clk1 << 32 | clk0;
+//
 	for (int i=0;i<chain->chip_count;i++)
 	{
 		clover_chip_t *chip = &chain->chips[i];
-//		clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, 0xffffffff);
-//		clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, 0x1FFFFF);
-
-//		clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, 0xFC000000);
-//		clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, 0x1FFFFF);
 
 		applog(LOG_WARNING, "use clk0 mask %08X, clk1 mask %08X", clk0, clk1);
+//
+//		uint32_t mask0 = 0;
+//		uint32_t mask1 = 0;
+//		for (int j=0;j<CLOVER_CORES_PER_CHIP;j++)
+//		{
+//			clover_enable_core(chain->spi_fd, chip->id, j, (opt_clks >> j) & 1);
+//			usleep(20 * 1000);
+//			crlog(LOG_WARNING, "core %d opened", j);
+//		}
+		clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, clk0);
+		clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, clk1);
 
-		uint32_t mask0 = 0;
-		uint32_t mask1 = 0;
-		for (int j=0;j<CLOVER_CORES_PER_CHIP;j++)
+		int pll = 1;
+		for (int freq = opt_clover_startup_freq; freq < chip->device_freq; freq += 20)
 		{
-			if (j < 32)
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, pll, freq))
 			{
-				mask0 <<= 1;
-				if (clk0 & (1<<j))
-				{
-					mask0 |= 1;
-				}
-				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, mask0);
+				applog(LOG_ERR, "set pll %d to %dM failed", pll, freq);
+				return false;
 			}
-			else
+			if (!clover_switch_pll(chain->spi_fd, chip->id, pll))
 			{
-				mask1 <<= 1;
-				if (clk1 & (1<<(j-32)))
-				{
-					mask1 |= 1;
-				}
-				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, mask1);
+				applog(LOG_ERR, "switch pll %d failed", pll);
+				return false;
 			}
-			usleep(20 * 1000);
-			crlog(LOG_WARNING, "core %d opened", j);
+			applog(LOG_ERR, "set pll %d to %dM", pll, freq);
+
+			cgsleep_ms(1);
+			pll = 1 - pll;
+		}
+
+		if (!clover_set_pll_n(chain->spi_fd, chip->id, pll, chip->device_freq))
+		{
+			applog(LOG_ERR, "set pll %d to %dM failed", pll, chip->device_freq);
+			return false;
+		}
+		if (!clover_switch_pll(chain->spi_fd, chip->id, pll))
+		{
+			applog(LOG_ERR, "switch pll %d failed", pll);
+			return false;
 		}
 	}
+
+
 
 	cgtime(&chain->init_time);
 	return true;

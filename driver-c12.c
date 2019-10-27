@@ -786,7 +786,7 @@ static void c12_detect(bool hotplug)
 				cgsleep_ms(opt_clover_chain_retry_interval_s * 1000);
 			}
 
-			if ((chain_broughtup = clover_bringup_chain(chain, thresholds[j] * opt_clover_level_voltage_start_mv, true)))
+			if ((chain_broughtup = clover_bringup_chain(chain, 0, thresholds[j] * opt_clover_level_voltage_start_mv, true)))
 				break;
 
 			gpio_set(chain->gpio_reset, true);
