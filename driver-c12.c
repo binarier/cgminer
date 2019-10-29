@@ -1231,6 +1231,36 @@ static struct api_data *clover_api_debug(struct cgpu_info *cgpu)
     return root;
 }
 
+static struct api_data *clover_api_diagnostic(struct cgpu_info *cgpu)
+{
+    struct api_data *root = NULL;
+    clover_chain_t *chain = (clover_chain_t *)cgpu->device_data;
+    char *enabled;
+	char buffer[16];
+
+    if (chain->enabled)
+        enabled = "Y";
+    else
+        enabled = "N";
+
+    root = api_add_string(root, "Name", chain->name, true);
+    root = api_add_string(root, "Enabled", enabled, true);
+    root = api_add_int(root, "Freq", &opt_clover_device_freq, false);
+    root = api_add_temp(root, "Temp", &chain->avg_temp, false);
+    root = api_add_volts(root, "Voltage", &chain->avg_voltage_mv, false);
+
+    clover_fan_control_t *fan = &cooling_fans[0];
+    root = api_add_temp(root, "Fan", &fan->pid.myOutput, true);
+
+	for (int i = 0; i < fan->fan_count; i++)
+	{
+		snprintf(buffer, sizeof(buffer), "RPM%d", i);
+		root = api_add_int(root, buffer, &fan->fan_speed[i], true);
+	}
+
+    return root;
+}
+
 struct device_drv clover10_drv = {
 	.drv_id = DRIVER_c12,
 	.dname = "C12",
@@ -1246,5 +1276,6 @@ struct device_drv clover10_drv = {
 	.thread_shutdown = c12_thread_shutdown,
 	.zero_stats = clover_zero_stats,
     .get_api_stats = clover_api_stats,
-    .get_api_debug = clover_api_debug
+    .get_api_debug = clover_api_debug,
+    .get_api_diagnotic = clover_api_diagnostic
 };
