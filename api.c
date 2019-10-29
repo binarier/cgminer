@@ -3483,14 +3483,14 @@ static void minerdebug(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
 			i = itemstats(io_data, i, id, &(cgpu->cgminer_stats), NULL, extra, cgpu, isjson);
 		}
 	}
-
+    /*
 	for (j = 0; j < total_pools; j++) {
 		struct pool *pool = pools[j];
 
 		sprintf(id, "POOL%d", j);
 		i = itemstats(io_data, i, id, &(pool->cgminer_stats), &(pool->cgminer_pool_stats), NULL, NULL, isjson);
 	}
-
+    */
 	if (isjson && io_open)
 		io_close(io_data);
 }
