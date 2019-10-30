@@ -271,6 +271,7 @@ static const char *OSINFO =
 #define _RESTART	"RESTART"
 #define _MINESTATS	"STATS"
 #define _MINEDEBUG	"DBGSTATS"
+#define _MINEDIAG	"DIAGSTATS"
 #define _CHECK		"CHECK"
 #define _MINECOIN	"COIN"
 #define _DEBUGSET	"DEBUG"
@@ -316,6 +317,7 @@ static const char ISJSON = '{';
 #define JSON_CLOSE	JSON3
 #define JSON_MINESTATS	JSON1 _MINESTATS JSON2
 #define JSON_MINEDEBUG	JSON1 _MINEDEBUG JSON2
+#define JSON_MINEDIAG	JSON1 _MINEDIAG JSON2
 #define JSON_CHECK	JSON1 _CHECK JSON2
 #define JSON_MINECOIN	JSON1 _MINECOIN JSON2
 #define JSON_DEBUGSET	JSON1 _DEBUGSET JSON2
@@ -463,6 +465,7 @@ static const char *JSON_PARAMETER = "parameter";
 
 #define MSG_EVENTS 130
 #define MSG_NO_EVENT 131
+#define MSG_DIAGSTATS 132
 
 enum code_severity {
 	SEVERITY_ERR,
@@ -638,6 +641,8 @@ struct CODES {
 #endif /* HAVE_CAMP */
  { SEVERITY_SUCC,  MSG_EVENTS,	PARAM_NONE,	"Events" },
  { SEVERITY_SUCC,  MSG_NO_EVENT, PARAM_NONE, "No event"},
+ { SEVERITY_SUCC,  MSG_MINEDEBUG, PARAM_NONE, "Detailed Stats"},
+ { SEVERITY_SUCC,  MSG_DIAGSTATS, PARAM_NONE, "Diagnostic Data"},
  { SEVERITY_FAIL, 0, 0, NULL }
 };
 
@@ -3467,7 +3472,7 @@ static void minerdebug(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
 	message(io_data, MSG_MINEDEBUG, 0, NULL, isjson);
 
 	if (isjson)
-		io_open = io_add(io_data, COMSTR JSON_MINESTATS);
+		io_open = io_add(io_data, COMSTR JSON_MINEDEBUG);
 
 	i = 0;
 	for (j = 0; j < total_devices; j++) {
@@ -3483,14 +3488,14 @@ static void minerdebug(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
 			i = itemstats(io_data, i, id, &(cgpu->cgminer_stats), NULL, extra, cgpu, isjson);
 		}
 	}
-
+    /*
 	for (j = 0; j < total_pools; j++) {
 		struct pool *pool = pools[j];
 
 		sprintf(id, "POOL%d", j);
 		i = itemstats(io_data, i, id, &(pool->cgminer_stats), &(pool->cgminer_pool_stats), NULL, NULL, isjson);
 	}
-
+    */
 	if (isjson && io_open)
 		io_close(io_data);
 }
@@ -3536,6 +3541,38 @@ static void minerestats(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __
 
 			sprintf(id, "%s%d", cgpu->drv->name, cgpu->device_id);
 			i = itemstats(io_data, i, id, &(cgpu->cgminer_stats), NULL, extra, cgpu, isjson);
+		}
+	}
+
+	if (isjson && io_open)
+		io_close(io_data);
+}
+
+static void minerdiagstats(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __maybe_unused char *param, bool isjson, __maybe_unused char group)
+{
+    struct cgpu_info *cgpu;
+	bool io_open = false;
+	struct api_data *extra;
+	char id[20];
+	int i, j;
+
+	message(io_data, MSG_DIAGSTATS, 0, NULL, isjson);
+
+	if (isjson)
+		io_open = io_add(io_data, COMSTR JSON_MINEDIAG);
+
+	i = 0;
+	for (j = 0; j < total_devices; j++) {
+		cgpu = get_devices(j);
+
+		if (cgpu && cgpu->drv) {
+			if (cgpu->drv->get_api_diagnotic) {
+				extra = cgpu->drv->get_api_diagnotic(cgpu);
+
+                if (extra != NULL) {
+                    print_data(io_data, extra, isjson, isjson && (j > 0));
+                }
+			}
 		}
 	}
 
@@ -4283,8 +4320,9 @@ struct CMDS {
 	{ "restart",		dorestart,	true,	false },
 #endif /* HAVE_CAMP */
 	{ "stats",		minerstats,	false,	true },
-	{ "dbgstats",		minerdebug,	false,	true },
+	{ "dbgstats",	minerdebug,	false,	true },
 	{ "estats",		minerestats,	false,	true },
+	{ "diagstats",	minerdiagstats,	false,	true },
 #ifndef HAVE_CAMP
 	{ "check",		checkcommand,	false,	false },
 	{ "failover-only",	failoveronly,	true,	false },

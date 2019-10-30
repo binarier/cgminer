@@ -1104,6 +1104,152 @@ static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
     return root;
 }
 
+static inline void level_name(char *buf, const char *name, int row)
+{
+    sprintf(buf, "L%d %s", row, name);
+}
+
+static inline void chip_name(char *buf, const char *name, int row, int col)
+{
+    sprintf(buf, "C%d.%d %s", row, col, name);
+}
+
+static struct api_data *clover_api_debug(struct cgpu_info *cgpu)
+{
+    double sum_hashpower;
+    float core_rate, hashpower;
+    int row, col;
+    clover_chip_t *r, *chip;
+    char name[64];
+    int nval;
+    float fval;
+    double dval;
+    struct api_data *root = NULL;
+    clover_chain_t *chain = (clover_chain_t *)cgpu->device_data;
+
+    root = clover_api_stats(cgpu);
+
+    if (!chain->enabled)
+        return root;
+
+    sum_hashpower = 0;
+    for (row = 0; row < chain->voltage_levels; row++) {
+        r = chain->chips + row * chain->level_chips;
+
+        level_name(name, "Voltage", row);
+        nval = chain->level_voltages[row] * 1000;
+        root = api_add_int(root, name, &nval, true);
+
+        level_name(name, "Temp Avg", row);
+        fval = (r[0].temp + r[1].temp + r[2].temp) / 3;
+        root = api_add_temp(root, name, &fval, true);
+
+        level_name(name, "Bias", row);
+        fval = chain->level_bias[row] * 1000;
+        root = api_add_temp(root, name, &fval, true);
+
+        level_name(name, "Yield", row);
+        nval = r[0].yield_nonces + r[1].yield_nonces + r[2].yield_nonces;
+        root = api_add_int(root, name, &nval, true);
+
+        level_name(name, "Cores", row);
+        nval = r[0].disabled_core_count + r[1].disabled_core_count + r[2].disabled_core_count;
+        root = api_add_int(root, name, &nval, true);
+
+        for (col = 0; col < chain->level_chips; col++) {
+            chip = r + col;
+            core_rate = (float)(CLOVER_CORES_PER_CHIP - chip->disabled_core_count) / CLOVER_CORES_PER_CHIP;
+            hashpower = chip->device_freq * 1000000.0 * CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR * core_rate;
+
+            sum_hashpower += hashpower;
+
+            chip_name(name, "Rxfifo", row, col);
+            nval = chip->rxfifo;
+            root = api_add_int(root, name, &nval, true);
+
+            chip_name(name, "Txfifo", row, col);
+            nval = chip->txfifo;
+            root = api_add_int(root, name, &nval, true);
+
+            chip_name(name, "Voltage", row, col);
+            fval = chip->voltage * 1000;
+            root = api_add_volts(root, name, &fval, true);
+
+            chip_name(name, "Temp", row, col);
+            root = api_add_temp(root, name, &chip->temp, true);
+
+            chip_name(name, "Temp Offset", row, col);
+            root = api_add_int(root, name, &chip->temp_offset, true);
+
+            chip_name(name, "Freq", row, col);
+            root = api_add_int(root, name, &chip->device_freq, true);
+
+            chip_name(name, "Yield", row, col);
+            root = api_add_int(root, name, &chip->yield_nonces, true);
+
+            chip_name(name, "Disabled Cores", row, col);
+            root = api_add_int(root, name, &chip->disabled_core_count, true);
+
+            chip_name(name, "Yield Short", row, col);
+            dval = chip->yield_short_term * 100;
+            root = api_add_double(root, name, &dval, true);
+
+            chip_name(name, "Yield Long", row, col);
+            dval = chip->yield_long_term * 100;
+            root = api_add_double(root, name, &dval, true);
+        }
+    }
+
+    dval = sum_hashpower * 1000000.0;
+    root = api_add_double(root, "Hashpower", &dval, true);
+
+    dval = sum_hashpower / 0xffffffffu / opt_clover_device_diff * 60;
+    root = api_add_double(root, "WU", &dval, true);
+
+    dval = chain->tuning_diff1_yield * 100;
+    root = api_add_double(root, "Yield", &dval, true);
+
+    fval = g_voltage_control.output_voltage_mv / 1000.0;
+    root = api_add_volts(root, "Voltage", &fval, true);
+
+    root = api_add_volts(root, "Power Current", &g_voltage_control.power_current, true);
+
+    fval = g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current;
+    root = api_add_volts(root, "Power Consumption", &fval, true);
+
+    return root;
+}
+
+static struct api_data *clover_api_diagnostic(struct cgpu_info *cgpu)
+{
+    struct api_data *root = NULL;
+    clover_chain_t *chain = (clover_chain_t *)cgpu->device_data;
+    char *enabled;
+	char buffer[16];
+
+    if (chain->enabled)
+        enabled = "Y";
+    else
+        enabled = "N";
+
+    root = api_add_string(root, "Name", chain->name, true);
+    root = api_add_string(root, "Enabled", enabled, true);
+    root = api_add_int(root, "Freq", &opt_clover_device_freq, false);
+    root = api_add_temp(root, "Temp", &chain->avg_temp, false);
+    root = api_add_volts(root, "Voltage", &chain->avg_voltage_mv, false);
+
+    clover_fan_control_t *fan = &cooling_fans[0];
+    root = api_add_temp(root, "Fan", &fan->pid.myOutput, true);
+
+	for (int i = 0; i < fan->fan_count; i++)
+	{
+		snprintf(buffer, sizeof(buffer), "RPM%d", i);
+		root = api_add_int(root, buffer, &fan->fan_speed[i], true);
+	}
+
+    return root;
+}
+
 struct device_drv clover10_drv = {
 	.drv_id = DRIVER_c12,
 	.dname = "C12",
@@ -1118,5 +1264,7 @@ struct device_drv clover10_drv = {
 	.min_diff = 1,
 	.thread_shutdown = c12_thread_shutdown,
 	.zero_stats = clover_zero_stats,
-    .get_api_stats = clover_api_stats
+    .get_api_stats = clover_api_stats,
+    .get_api_debug = clover_api_debug,
+    .get_api_diagnotic = clover_api_diagnostic
 };
