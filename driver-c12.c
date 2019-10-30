@@ -59,7 +59,6 @@ int opt_yield_sampling_interval_ms = 1000;
 int opt_yield_sampling_window = 180;
 int opt_chain_power_limit = 2800;
 int opt_power_i2c_bus = 0;
-int opt_clover_startup_freq = 20;
 
 extern bool no_work;
 
@@ -247,8 +246,6 @@ static void *global_tuning(void *v)
 	voltage_control_t *vc = v;
 
 	RenameThreadF("global_tuning");
-
-//	applog(LOG_WARNING, "Enabling %d effective cores with int freq %d", g_effective_cores, opt_clover_startup_freq);
 
 	float start_mv = opt_clover_level_voltage_mv * 1.1;
 	float voltage_step_mv = start_mv - opt_clover_level_voltage_mv;
