@@ -87,7 +87,7 @@ static clover_chain_t clover10_chains[] = {
 
 static voltage_control_t g_voltage_control = {
 	.name = "global",
-	.pid_p = 20, .pid_i = 5, .pid_d = 0.5,
+	.pid_p = 25, .pid_i = 6, .pid_d = 0.5,
 	.min_voltage_mv = 11000, .max_voltage_mv = 16000,	//g1173
 	.chains = {
 		&clover10_chains[0], &clover10_chains[1], &clover10_chains[2], &clover10_chains[3], NULL,	//NULL for array guard
@@ -178,6 +178,7 @@ static void *yield_sampling(void *v)
 			{
 				clover_chip_t *chip = &chain->chips[i];
 
+				pthread_mutex_lock(&chip->yield_mutex);
 				int index = chip->yield_table_tail;//(chip->yield_table_head + chip->yield_table_length) % COUNTOF(chip->yield_table);
 				chip->yield_table[index].freq = chip->device_freq;
 				chip->yield_table[index].cores = g_effective_cores;
@@ -189,6 +190,7 @@ static void *yield_sampling(void *v)
 					chip->yield_table_length++;
 
 				chip->yield_table_tail = (chip->yield_table_tail + 1) % COUNTOF(chip->yield_table);
+				pthread_mutex_unlock(&chip->yield_mutex);
 			}
 		}
 	}
@@ -384,9 +386,11 @@ static void *global_tuning(void *v)
 				int yield_table_tail;
 				int yield_table_length;
 
+				pthread_mutex_lock(&chip->yield_mutex);
 				memcpy(yield_table, chip->yield_table, sizeof(yield_table));
 				yield_table_tail = chip->yield_table_tail;
 				yield_table_length = chip->yield_table_length;
+				pthread_mutex_unlock(&chip->yield_mutex);
 
 				chip->yield_short_term = yield_table_window(chip, yield_table, yield_table_tail, yield_table_length, opt_yield_sampling_window);
 				chip->yield_long_term = yield_table_window(chip, yield_table, yield_table_tail, yield_table_length, opt_yield_sampling_window * 3);
@@ -698,6 +702,9 @@ static void c12_detect(bool hotplug)
 		return;
 	}
 
+	g_power->enable(g_power, false);
+	cgsleep_ms(1000);
+
     for (int i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
@@ -792,6 +799,7 @@ static void c12_detect(bool hotplug)
 				}
 				applog(LOG_ERR, "%d: %s", row, line);
 			}
+			cgsleep_ms(2000);
 		}
 
 		if (!chain_broughtup)

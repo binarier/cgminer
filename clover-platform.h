@@ -100,6 +100,7 @@ typedef struct
 	double yield_short_term;
 	double yield_long_term;
 	bool yield_warned;
+	pthread_mutex_t yield_mutex;
 } clover_chip_t;
 
 typedef struct

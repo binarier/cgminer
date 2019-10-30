@@ -79,6 +79,7 @@ bool clover_setup_chains(clover_chain_t chains[], int count)
 			chip->disabled_core_count = CLOVER_CORES_PER_CHIP;
 			chip->yield_long_term = -1;
 			chip->yield_short_term = -1;
+			pthread_mutex_init(&chip->yield_mutex, NULL);
 			memset(chip->core_status, ' ', CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR);
 			sprintf(chip->name, "C10-%d.%d", i, chip->id);
 		}
