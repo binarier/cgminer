@@ -135,30 +135,23 @@ bool clover_wait_for_cooling(clover_chain_t chains[], int count, float target_te
 	return true;
 }
 
-bool clover_bringup_chain(clover_chain_t *chain, int init_freq, int adjust_threshold_mv, bool bypass_pll24m)
+bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool bypass_pll24m)
 {
 	if (!gpio_set(chain->gpio_reset, true))
 	{
 		applog(LOG_WARNING, "chain %s set reset failed, ignored", chain->name);
 		return false;
 	}
-
+	cgsleep_ms(100);
 	if (!gpio_set(chain->gpio_reset, false))
 	{
 		applog(LOG_WARNING, "chain %s set reset failed, ignored", chain->name);
 		return false;
 	}
-
-//	if (!gpio_set(chain->gpio_cfg, true))
-//	{
-//		applog(LOG_WARNING, "chain %s set cfg failed, ignored", chain->name);
-//		return false;
-//	}
-
 	cgsleep_ms(100);
 
 	bool chain_failed = false;
-	for (int row=0;row<chain->voltage_levels;row++)
+	for (int row=0;row<chain->voltage_levels && !chain_failed;row++)
 	{
 		for (int col=0;col<chain->level_chips && !chain_failed;col++)
 		{
@@ -177,15 +170,13 @@ bool clover_bringup_chain(clover_chain_t *chain, int init_freq, int adjust_thres
 				return false;
 			}
 
-			if (init_freq == 0)
-				init_freq = chip->device_freq;
-
-			if (!clover_set_pll_n(chain->spi_fd, chip->id, 1, init_freq))
+//			applog(LOG_WARNING, "chip %s set to %d", chip->name, init_freq);
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 1, chip->device_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				return false;
 			}
-			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, init_freq))
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, chip->device_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				return false;
@@ -195,11 +186,6 @@ bool clover_bringup_chain(clover_chain_t *chain, int init_freq, int adjust_thres
 				applog(LOG_WARNING, "chip %s switch pll failed, ignored", chip->name);
 				return false;
 			}
-//			if (!clover_enable_pll_n(chain->spi_fd, chip->id, 1, false))
-//			{
-//				applog(LOG_WARNING, "chip %s disable pll 1 failed, ignored", chip->name);
-//				return false;
-//			}
 			if (!clover_pll_output(chain->spi_fd, chip->id, true))
 			{
 				applog(LOG_WARNING, "chip %s set pll output failed, ignored", chip->name);
@@ -259,8 +245,8 @@ bool clover_bringup_chain(clover_chain_t *chain, int init_freq, int adjust_thres
 			float thv = adjust_threshold_mv / 1000.0;
 			if (chip->voltage > thv)
 			{
-				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK0, 0x1);
-				applog(LOG_DEBUG, "chip %s voltage %.4f over %.4f, open 1 quad-core to lower the voltage", chip->name, chip->voltage, thv);
+				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, 0x1);
+				applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open half core to lower the voltage", chip->name, chip->voltage, thv);
 
 				cgsleep_ms(10);
 
