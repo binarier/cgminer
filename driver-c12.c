@@ -1163,7 +1163,7 @@ static struct api_data *clover_api_debug(struct cgpu_info *cgpu)
 
         for (col = 0; col < chain->level_chips; col++) {
             chip = r + col;
-            core_rate = (float)(CLOVER_CORES_PER_CHIP - chip->disabled_core_count) / CLOVER_CORES_PER_CHIP;
+            core_rate = (float)g_effective_cores / CLOVER_CORES_PER_CHIP;
             hashpower = chip->device_freq * 1000000.0 * CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR * core_rate;
 
             sum_hashpower += hashpower;
@@ -1205,7 +1205,7 @@ static struct api_data *clover_api_debug(struct cgpu_info *cgpu)
         }
     }
 
-    dval = sum_hashpower * 1000000.0;
+    dval = sum_hashpower / 1000000.0;
     root = api_add_double(root, "Hashpower", &dval, true);
 
     dval = sum_hashpower / 0xffffffffu / opt_clover_device_diff * 60;
