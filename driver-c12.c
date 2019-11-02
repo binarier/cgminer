@@ -126,6 +126,8 @@ static void _log(int prio, const char *fmt, ...) {
 
 static void *running_led_control(void *v)
 {
+	RenameThread("led_run");
+
 	clover_led_set(ERROR_LED, "trigger", "none");
 	clover_led_set(RUNNING_LED, "trigger", "oneshot");
 	clover_led_set(RUNNING_LED, "invert", "1");
@@ -162,6 +164,8 @@ static bool c12_enable_core(int spi_fd, uint8_t chip_id, uint8_t core_id, bool e
 static void *yield_sampling(void *v)
 {
 	clover_chain_t **chains = v;
+
+	RenameThread("sample");
 	while (42)
 	{
 		cgsleep_ms(opt_yield_sampling_interval_ms);
@@ -643,6 +647,7 @@ static void *status_report(void *argv)
 static void *global_monitor(void *v)
 {
 	int fan_error = 0;
+	RenameThread("g_mon");
 	cgsleep_ms(3000);
 	while (42)
 	{
@@ -669,6 +674,7 @@ static void *global_monitor(void *v)
 				fan_error = false;
 			}
 		}
+		cgsleep_ms(500);
 	}
 	return NULL;
 }
