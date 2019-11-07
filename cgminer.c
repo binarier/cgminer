@@ -1843,6 +1843,9 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-target-temp",
 					opt_set_floatval, opt_show_floatval, &opt_clover_target_temp,
 					 "Set target average chip temperature"),
+		OPT_WITH_ARG("--clover-device-diff",
+					opt_set_uintval, opt_show_intval, &opt_clover_device_diff,
+					 "Set device diff"),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",

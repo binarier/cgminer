@@ -203,13 +203,18 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool b
 				return false;
 			}
 
-			clover_set_adc_channel(chain->spi_fd, chip->id, 3);
-
 			if (!clover_enable_sensors(chain->spi_fd, chip->id, CLOVER_SENSORS_TEMP|CLOVER_SENSORS_VOLTAGE, true))
 			{
 				applog(LOG_WARNING, "chip %s enable sensors failed, ignored", chip->name);
 				return false;
 			}
+
+			if (!clover_set_adc_channel(chain->spi_fd, chip->id, 1))
+			{
+				applog(LOG_WARNING, "chip %s set adc failed, ignored", chip->name);
+				return false;
+			}
+
 			if (!clover_soft_reset(chain->spi_fd, chip->id))
 			{
 				applog(LOG_WARNING, "chip %s soft reset failed, ignored", chip->name);
