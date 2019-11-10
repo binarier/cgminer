@@ -38,7 +38,7 @@ int opt_clover_voltage_levels = 36;
 int opt_clover_level_chips = 3;
 int opt_clover_level_voltage_mv = 325;
 int opt_clover_level_voltage_start_mv = 400;
-int opt_clover_core_powerup_delay_ms = 3;
+int opt_clover_core_powerup_delay_ms = 1;
 int opt_clover_fan_min = 0;
 float opt_clover_target_temp = 70;
 int opt_clover_fan_speed_threshold = 0; /* rpm */
@@ -274,12 +274,14 @@ static void *global_tuning(void *v)
 					if (!clover_set_coremask(chain->spi_fd, chip->id, mask & opt_clks))
 					{
 						applog(LOG_WARNING, "[%s.%s] set core mask failed, ignored",chain->name, chip->name);
+						usleep(100000);
 						continue;
 					}
 
 					if (!clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 1))
 					{
 						applog(LOG_WARNING, "[%s.%s] get voltage failed, ignored",chain->name, chip->name);
+						usleep(100000);
 						continue;
 					}
 
@@ -529,8 +531,15 @@ static void *core_tuning(void *v)
 			{
 				chip->pll = newpll;
 				chip->device_freq = newfreq;
+			}
 
-//				crlog(LOG_WARNING, "set chip %s.%s to %d of pll %d", chain->name, chip->name, chip->device_freq, chip->pll);
+			//back
+			newpll = 1 - chip->pll;
+			if (clover_set_pll_n(chain->spi_fd, chip->id, newpll, newfreq) &&
+				clover_switch_pll(chain->spi_fd, chip->id, newpll))
+			{
+				chip->pll = newpll;
+				chip->device_freq = newfreq;
 			}
 		}
 		if (min_row != -1)
@@ -545,7 +554,14 @@ static void *core_tuning(void *v)
 				chip->pll = newpll;
 				chip->device_freq = newfreq;
 
-//				crlog(LOG_WARNING, "set chip %s.%s to %d of pll %d", chain->name, chip->name, chip->device_freq, chip->pll);
+				//back
+				newpll = 1 - chip->pll;
+				if (clover_set_pll_n(chain->spi_fd, chip->id, newpll, newfreq) &&
+					clover_switch_pll(chain->spi_fd, chip->id, newpll))
+				{
+					chip->pll = newpll;
+					chip->device_freq = newfreq;
+				}
 			}
 		}
 	}
