@@ -9,12 +9,12 @@ bool clover_voltage_running(voltage_control_t *vc)
 
 void *clover_voltage_control(void *v)
 {
+	int timeout;
 	voltage_control_t *vc = v;
 
 	RenameThreadF("vol_ctrl_%s", vc->name);
 
 	vc->power->set_timeout(vc->power, opt_clover_power_timeout_s);
-
 
 	PID_init(&vc->pid, vc->pid_p, vc->pid_i, vc->pid_d, PID_Direction_Direct);
 
@@ -27,15 +27,22 @@ void *clover_voltage_control(void *v)
 
 	PID_SetMode(&vc->pid, PID_Mode_Automatic);
 
+	timeout = opt_clover_power_timeout_s;
+	while (--timeout > 0) {
+		if (clover_voltage_running(vc)) {
+			applog(LOG_NOTICE, "voltage control started");
+			break;
+		}
+		cgsleep_ms(1000);
+	}
+
 	uint32_t last_output = 0;
 	uint32_t c = 0;
 	struct timeval last, now;
 	cgtime(&last);
 
-	bool running;
 	while (clover_voltage_running(vc))
 	{
-		running = false;
 		float sum_mv = 0;
 		int count = 0;
 
@@ -45,8 +52,6 @@ void *clover_voltage_control(void *v)
 
 			if (!chain->enabled)
 				continue;
-
-			running = true;
 
 			float chain_sum = 0;
 			int chain_count = 0;
@@ -110,7 +115,8 @@ void *clover_voltage_control(void *v)
 
 			}
 		}
-	}while(running);
+	}
+
 	return NULL;
 }
 
