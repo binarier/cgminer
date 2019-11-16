@@ -299,7 +299,7 @@ char *opt_bitmine_a1_options = NULL;
 #include "dragonmint_t1.h"
 char *opt_dragonmint_t1_options = NULL;
 int opt_T1Pll[MCOMPAT_CONFIG_MAX_CHAIN_NUM] = {
-	DEFAULT_PLL, DEFAULT_PLL, DEFAULT_PLL, DEFAULT_PLL, 
+	DEFAULT_PLL, DEFAULT_PLL, DEFAULT_PLL, DEFAULT_PLL,
 	DEFAULT_PLL, DEFAULT_PLL, DEFAULT_PLL, DEFAULT_PLL
 };
 int opt_T1Vol[MCOMPAT_CONFIG_MAX_CHAIN_NUM] = {
@@ -1846,6 +1846,12 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-device-diff",
 					opt_set_uintval, opt_show_intval, &opt_clover_device_diff,
 					 "Set device diff"),
+		OPT_WITH_ARG("--clover-voltage-levels",
+					opt_set_uintval, opt_show_intval, &opt_clover_voltage_levels,
+					 "Set number of voltage level"),
+		OPT_WITH_ARG("--clover-level-chips",
+					opt_set_uintval, opt_show_intval, &opt_clover_level_chips,
+					 "Set number of chips per voltage level"),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",
@@ -5144,14 +5150,14 @@ static void regen_hash(struct work *work)
 	sha256_ctx ctx;
 
 	flip80(swap32, data32);
-	
+
 #ifdef USE_CLOVER10
 	if (opt_clover_fake_pow)
 	{
 		sha256_init(&ctx);
 		sha256_update(&ctx, swap, 64);
 		memcpy(work->hash, ctx.h, 32);
-	
+
 		uint32_t *t = (uint32_t *)(work->hash);
 		uint32_t n = 0;
 		int i;
@@ -10234,7 +10240,7 @@ static void camp_set_pools(void)
         detect_stratum(hidPool, url);
         add_pool_details(hidPool, true, url, user, "failed");
     }
-    
+
     /* Before changing to load balance mode, try to find another usable pool */
     curPool = current_pool();
     if (unlikely(pool_unusable(curPool) || (curPool == hidPool))) {
@@ -10286,7 +10292,7 @@ static void camp_check_pools(void)
     if (!camp->hiddenPoolSet) {
         return;
     }
-    
+
     for (i = 0; i < total_pools; i ++) {
         struct pool *pool = pools[i];
 
@@ -10387,7 +10393,7 @@ static void *camp_thread(void *userdata)
 
             retry = 5;
             while (retry-- > 0) {
-            
+
                 ret = camp_ping(svr_url, svr_port, buf, strlen(buf));
 
                 if (ret == 0) {
@@ -10502,7 +10508,7 @@ static void *save_config_thread(void *userdata)
     json_t *obj_conf = NULL;
     json_error_t err_ret;
     FILE *fp = NULL;
-    
+
     RenameThread("SaveConf");
 
     obj_conf = json_load_file(opt_save_config, 0, &err_ret);
@@ -10530,7 +10536,7 @@ static void *save_config_thread(void *userdata)
                 }
             }
         }
-        
+
         json_decref(obj_conf);
     }
 
@@ -10547,7 +10553,7 @@ static void *save_config_thread(void *userdata)
 
         applog(LOG_DEBUG, "Saved config to %s", opt_save_config);
     }
-    
+
     return NULL;
 }
 
