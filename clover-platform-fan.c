@@ -5,7 +5,7 @@
 #define FAN_CONTROL_PWM_FREQ 25000
 #define FAN_CONTROL_PERIOD_NS (1000000000ul / FAN_CONTROL_PWM_FREQ)
 
-int opt_clover_fan_control_interval_ms = 50;
+int opt_clover_fan_control_interval_ms = 200;
 int opt_clover_fan_speed_sample_interval_ms = 500;
 int opt_clover_fan_error_max_ms = 3000;
 
@@ -279,7 +279,7 @@ static void *clover_fan_control(void *argv)
 		if (temp != last_tmp || pwm != last_pwm)
 		{
 			if (c++ % 50 == 0)
-				applog(LOG_WARNING, "[fan-%d]: %s average temp:%d, PWM:%d%%", fan->pwm_id, temp > opt_clover_target_temp * 1.3 ?"OVERHEAT":"",  temp, pwm);
+				applog(LOG_WARNING, "[fan-%d]: %s average temp:%.2f, PWM:%.2f%%", fan->pwm_id, temp > opt_clover_target_temp * 1.3 ?"OVERHEAT":"",  fan->pid.myInput, fan->pid.myOutput);
 			last_tmp = temp;
 			last_pwm = pwm;
 		}

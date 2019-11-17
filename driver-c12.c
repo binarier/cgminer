@@ -99,7 +99,7 @@ static clover_fan_control_t cooling_fans[] = {
 	{
 		.pwm_chip = 0, .pwm_id = 0, .inversed_polarity=true,
 		.fan_count = 2, .speed_counter = "/dev/gpio-counter", .magnatic_poles = 8,
-		.pid_p = 20, .pid_i = 1, .pid_d = 0.5,
+		.pid_p = 10, .pid_i = 0.5, .pid_d = 0.5,
 		.chains = {&clover10_chains[0], &clover10_chains[1], &clover10_chains[2], &clover10_chains[3], NULL,	} //NULL for array guard
 	},
 };
