@@ -57,7 +57,7 @@ int opt_clover_chain_retry_interval_s = 3;
 int opt_clover_spi_error_threshold = 100;
 int opt_yield_sampling_interval_ms = 1000;
 int opt_yield_sampling_window = 180;
-int opt_chain_power_limit = 3200;
+int opt_chain_power_limit = 3100;
 int opt_power_i2c_bus = 0;
 
 extern bool no_work;
