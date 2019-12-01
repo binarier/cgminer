@@ -857,7 +857,7 @@ static void c12_detect(bool hotplug)
 		}
 	}
 
-
+	int enabled_chains = 0;
 	for (int i = 0; i < COUNTOF(clover10_chains); i++)
 	{
 		clover_chain_t *chain = &clover10_chains[i];
@@ -873,11 +873,17 @@ static void c12_detect(bool hotplug)
 			add_cgpu(cgpu);
 
 			clover_led_set(chain->led, "trigger", "default-on");
+
+			enabled_chains ++;
 		}
 		else
 		{
 			light_error_led();
 		}
+	}
+
+	if (enabled_chains == 0) {
+		goto fail;
 	}
 
 	cgsleep_ms(100);
