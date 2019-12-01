@@ -772,7 +772,11 @@ static void c12_detect(bool hotplug)
 
 	// start initializing, disable chain on error
 	int boot_voltage_mv = opt_clover_level_voltage_start_mv * opt_clover_voltage_levels;
+	int power_cycle_limit = 5;
 	applog(LOG_WARNING, "Brining up chains with voltage %d mV", boot_voltage_mv);
+
+power_cycle:
+
 	if (!g_power->set_voltage(g_power, boot_voltage_mv) ||
 		!g_power->set_timeout(g_power, 30) ||
 		!g_power->enable(g_power, true))
@@ -826,6 +830,15 @@ static void c12_detect(bool hotplug)
 
 		if (!chain_broughtup)
 		{
+			if (power_cycle_limit--)
+			{
+				applog(LOG_WARNING, "Waiting 1000 ms before power cycling chains");
+				g_power->enable(g_power, false);
+				cgsleep_ms(1000);
+
+				goto power_cycle;
+			}
+
 			applog(LOG_ERR, "chain %s failed, skipping", chain->name);
 			chain->enabled = false;
 			continue;
@@ -904,7 +917,14 @@ static void c12_detect(bool hotplug)
 	fail:
 	applog(LOG_ERR, "init failed, exiting");
 	if (g_power)
+	{
 		g_power->enable(g_power, false);
+		g_power = NULL;
+	}
+	for (int i=0;i<COUNTOF(cooling_fans);i++)
+	{
+		clover_fan_shutdown(&cooling_fans[i]);
+	}
 	return;
 }
 
