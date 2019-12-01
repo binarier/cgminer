@@ -3,13 +3,20 @@
 
 #include "clover-platform.h"
 
+int opt_clover_voltage_levels = 0;
+int opt_clover_level_chips = 0;
+int opt_clover_level_voltage_mv = 0;
+int opt_clover_device_freq = 0;
+int opt_clover_power_limit_w = 3150;
 
-bool clover_setup_chains(clover_chain_t chains[], int count)
+int opt_clover_level_voltage_start_mv = 400;
+char *opt_clover_setup = NULL;
+
+bool clover_setup_chains(clover_chain_t chains[])
 {
-	for (int i = 0; i<count; i++)
+	int i = 0;
+	for (clover_chain_t *chain = chains; chain->name; chain++, i++)
 	{
-		clover_chain_t *chain = &chains[i];
-
 		if (chain->led)
 			clover_led_set(chain->led, "trigger", "none");
 
@@ -53,16 +60,83 @@ bool clover_setup_chains(clover_chain_t chains[], int count)
 			continue;
 		}
 
+		if (chain->eeprom_addr)
+		{
+			char filename[256];
+			sprintf(filename, "/sys/bus/i2c/devices/%d-%04x/eeprom", chain->i2c_bus, chain->eeprom_addr);
+			bool has_eeprom = clover_eeprom_read(filename, &chain->eeprom);
+			if (!has_eeprom)
+			{
+				const char *default_serial = "CXXHSA1110000000";
+				memset(&chain->eeprom, 0, sizeof(chain->eeprom));
+				memcpy(&chain->eeprom.header.serial, default_serial, sizeof(clover_serial_t));
+				applog(LOG_WARNING, "using default serial:%s", default_serial);
+				applog(LOG_WARNING, "eeprom size %d", sizeof(chain->eeprom));
+			}
+			else
+			{
+				applog(LOG_WARNING, "eeprom read successfully for chain %s, serial %16.16s", chain->name, &chain->eeprom.header.serial);
+
+				if (chain->eeprom.body.temp_offsets[0] == 0xff)
+				{
+					applog(LOG_WARNING, "Temperature sensor data not found, mark calibrate");
+					opt_clover_update_eeprom = true;
+				}
+
+
+			}
+			if (opt_clover_update_eeprom||!has_eeprom)
+			{
+				applog(LOG_WARNING, "updating eeprom of chain %s", chain->name);
+				opt_clover_update_eeprom = true;
+			}
+
+//			if (has_eeprom)
+//			{
+//				crlog(LOG_WARNING, "chain %s init with serial %@.@s", chain->name, sizeof(clover_serial_t), szieof(clover_serial_t), &chain->eeprom.header.serial);
+//				//parse serial for board type
+//				clover_board_type_t *bt = NULL;
+//				for (clover_board_type_t *board_type = board_types; board_type->model_code; board_type++)
+//				{
+//					if (board_type->model_code == chain->eeprom.header.board[0])
+//					{
+//						bt = board_type ;
+//						break;
+//					}
+//				}
+//				if (bt)
+//				{
+//					crlog(LOG_WARNING, "use board type %c with %d x %d chips", bt->model_code, bt->level_chips, bt->voltage_levels);
+//					chain->voltage_levels = bt->voltage_levels;
+//					chain->level_chips = bt->level_chips;
+//				}
+//				else
+//				{
+//					crlog(LOG_WARNING, "UNKNOWN board type %c", bt->model_code);
+//				}
+//			}
+		}
+
+		chain->voltage_levels = opt_clover_voltage_levels;
+		chain->level_chips = opt_clover_level_chips;
+		chain->level_voltage_mv = opt_clover_level_voltage_mv;
+		chain->startup_voltage_mv = opt_clover_level_voltage_start_mv;
+
 		if (!chain->voltage_levels)
-			chain->voltage_levels = opt_clover_voltage_levels;
+		{
+			applog(LOG_ERR, "voltage level not set, chain %s setup failed", chain->name);
+			return false;
+		}
 		if (!chain->level_chips)
-			chain->level_chips = opt_clover_level_chips;
-		if (!chain->level_voltage_mv)
-			chain->level_voltage_mv = opt_clover_level_voltage_mv;
+		{
+			applog(LOG_ERR, "level chips not set, chain %s setup failed", chain->name);
+			return false;
+		}
 		if (!chain->startup_voltage_mv)
-			chain->startup_voltage_mv = opt_clover_level_voltage_start_mv;
-		if (!chain->tuning_disabling_count)
-			chain->tuning_disabling_count = opt_clover_closing_core;
+		{
+			applog(LOG_ERR, "startup voltage not set, chain %s setup failed", chain->name);
+			return false;
+		}
 
 		chain->chip_count = chain->voltage_levels * chain->level_chips;
 
@@ -73,52 +147,31 @@ bool clover_setup_chains(clover_chain_t chains[], int count)
 			clover_chip_t *chip = &chips[j];
 			chip->id = j + 1;
 			chip->device_diff = opt_clover_device_diff;
-			chip->device_freq = opt_clover_device_freq - (opt_clover_freq_bias * opt_clover_device_freq) * (1 - fabs(((float)j / chain->chip_count) - 0.5) / 0.5);
+			chip->device_freq = opt_clover_device_freq;
 			chip->flush = true;
-			chip->temp_offset = 260;
-			chip->disabled_core_count = CLOVER_CORES_PER_CHIP;
+			chip->temp_offset = CLOVER10_DEFAULT_TEMP_OFFSET;
+			chip->disabled_core_count = 0;
 			chip->yield_long_term = -1;
 			chip->yield_short_term = -1;
 			pthread_mutex_init(&chip->yield_mutex, NULL);
 			memset(chip->core_status, ' ', CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR);
-			sprintf(chip->name, "C10-%d.%d", i, chip->id);
+			sprintf(chip->name, "C-%d.%d", i, chip->id);
 		}
 
-		if (chain->eeprom_addr)
-		{
-			if (opt_clover_update_eeprom||!clover_eeprom_read(chain, &chain->eeprom))
-			{
-				applog(LOG_WARNING, "updating eeprom of chain %s", chain->name);
-				opt_clover_update_eeprom = true;
-
-				memset(&chain->eeprom, 0, sizeof(chain->eeprom));
-			}
-			else if (chain->eeprom.magic != CLOVER10_EEPROM_MAGIC || (chain->eeprom.version & 0xf0) != (CLOVER10_EEPROM_VERSION & 0xf0))
-			{
-				applog(LOG_ERR, "eeprom info mismatch, chain %s skipped. magic:0x%02x/0x%02x, version:0x%02x/0x%02x", chain->name, chain->eeprom.magic, CLOVER10_EEPROM_MAGIC, chain->eeprom.version, CLOVER10_EEPROM_VERSION);
-				applog(LOG_ERR, "run cgminer again with --clover-update-eeprom to force overwrite eeprom");
-				continue;
-			}
-			else
-			{
-				applog(LOG_WARNING, "eeprom read successfully for chain %s, hardware version %d.%d", chain->name, chain->eeprom.version >> 4, chain->eeprom.version & 0xf);
-			}
-		}
 		chain->enabled = true;
 	}
 	return true;
 }
 
-bool clover_wait_for_cooling(clover_chain_t chains[], int count, float target_temp)
+bool clover_wait_for_cooling(clover_chain_t chains[], float target_temp)
 {
 	float max_board_temp;
 	int c = 0;//reduce log
 	do
 	{
 		max_board_temp = -40;
-		for (int i = 0; i<count; i++)
+		for (clover_chain_t *chain = chains; chain->name; chain++)
 		{
-			clover_chain_t *chain = &chains[i];
 			if (chain->enabled)
 			{
 				if (clover_read_board_temp(chain, &chain->board_temp) &&
@@ -225,7 +278,7 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool b
 
 			if (!opt_clover_update_eeprom && chain->eeprom_addr)
 			{
-				chip->temp_offset = (int)chain->eeprom.temp_offsets[row * chain->level_chips + col] + 200;
+				chip->temp_offset = (int)chain->eeprom.body.temp_offsets[row * chain->level_chips + col] + 200;
 			}
 			else
 			{
@@ -239,7 +292,7 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool b
 				{
 					chip->temp_offset = temp;
 				}
-				chain->eeprom.temp_offsets[row * chain->level_chips + col] = chip->temp_offset - 200;
+				chain->eeprom.body.temp_offsets[row * chain->level_chips + col] = chip->temp_offset - 200;
 			}
 
 			if (!clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 2))

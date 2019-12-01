@@ -56,7 +56,7 @@ bool clover_read_board_temp(clover_chain_t *chain, float *temp)
 	return true;
 }
 
-bool clover_eeprom_read(clover_chain_t *chain, clover_eeprom_t *eeprom)
+bool clover10_eeprom_read(clover_chain_t *chain, clover10_eeprom_t *eeprom)
 {
 	char buf[200];
 	sprintf(buf, "/sys/bus/i2c/devices/%d-%04x/eeprom", chain->i2c_bus, chain->eeprom_addr);
@@ -86,7 +86,7 @@ bool clover_eeprom_read(clover_chain_t *chain, clover_eeprom_t *eeprom)
 	return true;
 }
 
-bool clover_eeprom_write(clover_chain_t *chain, clover_eeprom_t *eeprom)
+bool clover10_eeprom_write(clover_chain_t *chain, clover10_eeprom_t *eeprom)
 {
 	char buf[200];
 	sprintf(buf, "/sys/bus/i2c/devices/%d-%04x/eeprom", chain->i2c_bus, chain->eeprom_addr);

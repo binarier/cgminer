@@ -8,25 +8,12 @@
 
 #define CLOVER_SPI_DEFAULT_SPEED 1000000
 
-
 #define CLOVER10_PENDING_WORKS 40
 #define CLOVER10_MAX_CHAIN_CHIPS 128
 #define CLOVER10_VMASK_NUM 4
 #define CLOVER10_SPI_DEFAULT_SPEED 1000000
 
-#define CLOVER10_EEPROM_MAGIC 0x42
-//version [7:4] major
-//version [3:0] minor
-#define CLOVER10_EEPROM_VERSION_C10 0x00
-
-#define CLOVER10_EEPROM_VERSION CLOVER10_EEPROM_VERSION_C10
-
 #define CLOVER10_DEFAULT_TEMP_OFFSET 262
-
-#define CLOVER10_CHIP_TUNING_NONCES 300
-#define CLOVER10_CHAIN_TUNING_NONCES 8000
-
-#define CLOVER10_FAN_PER_FANCTRL 2
 
 struct _clover_chain_t;
 typedef struct _clover_chain clover_chain_t;
@@ -103,15 +90,6 @@ typedef struct
 	pthread_mutex_t yield_mutex;
 } clover_chip_t;
 
-typedef struct
-{
-	uint8_t magic;
-	uint8_t version;
-	uint8_t temp_offsets[CLOVER10_MAX_CHAIN_CHIPS];
-	uint8_t reserved[256 - 2 - CLOVER10_MAX_CHAIN_CHIPS - 1];
-	uint8_t crc8;
-}clover_eeprom_t;
-
 struct _clover_chain
 {
 	char *name;
@@ -163,7 +141,6 @@ struct _clover_chain
 #endif
 
 	//tuning
-	int tuning_disabling_count;	//quad-core count
 	double tuning_diff1_yield;
 };
 
@@ -189,10 +166,30 @@ typedef struct
 	int ref_counter;
 }voltage_control_t;
 
+typedef struct
+{
+	char model_code;
+	int voltage_levels;
+	int level_chips;
+}clover_board_type_t;
+
+
+typedef struct
+{
+	char *setup_code;
+	clover_board_type_t *board_type;
+	int board_count;
+	int bin;
+	int power_limit;
+	int chip_voltage;
+	int class;
+	float hashpower;
+}clover_miner_setup_t;
+
 //board utils
 bool clover_read_board_temp(clover_chain_t *chain, float *temp);
-bool clover_eeprom_read(clover_chain_t *chain, clover_eeprom_t *eeprom);
-bool clover_eeprom_write(clover_chain_t *chain, clover_eeprom_t *eeprom);
+//bool clover_eeprom_read(clover_chain_t *chain, clover_eeprom_t *eeprom);
+//bool clover_eeprom_write(clover_chain_t *chain, clover_eeprom_t *eeprom);
 
 bool clover_led_set(const char *led_name, const char *property, const char *value);
 
@@ -206,14 +203,12 @@ int clover_voltage_control_decref(voltage_control_t *vc);
 int clover_voltage_control_incref(voltage_control_t *vc);
 bool clover_voltage_running(voltage_control_t *vc);
 
-bool clover_setup_chains(clover_chain_t chains[], int count);
-bool clover_wait_for_cooling(clover_chain_t chains[], int count, float target_temp);
+bool clover_setup_chains(clover_chain_t chains[]);
+bool clover_wait_for_cooling(clover_chain_t chains[], float target_temp);
 bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool bypass_pll24m);
 void clover_flush_work(struct cgpu_info *cgpu);
 bool clover_queue_full(struct cgpu_info *cgpu);
 void clover_zero_stats(struct cgpu_info *cgpu);
-
-
 
 //option variables
 extern int opt_clover_rx_fifo_length;
@@ -252,4 +247,5 @@ extern int opt_clover_fan_min;
 extern char *opt_clover_profile;
 extern char *opt_clover_clk0;
 extern char *opt_clover_clk1;
+extern int opt_clover_power_limit_w;
 #endif

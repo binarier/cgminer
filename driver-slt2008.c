@@ -146,6 +146,7 @@ static clover_chain_t clover_chains[] = {
 				.spi_bus = 7,	.spi_cs = 0, .i2c_bus = 2, .power_addr = 0x69, .power_channel = 0,
 				.voltage_levels = 1, .level_chips = 1,
 		},
+		{}
 };
 
 static void _log(int prio, const char *fmt, ...) {
@@ -199,10 +200,8 @@ static void slt2008_detect(bool hotplug)
 	crlog(LOG_WARNING, "SLT2008 detect device");
 
 	//power setup
-	for (int i = 0; i<COUNTOF(clover_chains); i++)
+	for (clover_chain_t *chain = clover_chains; chain->name; chain++)
 	{
-		clover_chain_t *chain = &clover_chains[i];
-
 		zynq_spi_t *zynq_ctrl = SPICTL(chain->spi_bus);
 		zynq_ctrl->sys &= ~CLOVER_ZYNQ_SYS_IODIR;
 		zynq_ctrl->sys &= ~CLOVER_ZYNQ_SYS_GPIO;
@@ -229,13 +228,11 @@ static void slt2008_detect(bool hotplug)
 	}
 
 	// setup chains, enabled chain at the end
-	if (!clover_setup_chains(clover_chains, COUNTOF(clover_chains)))
+	if (!clover_setup_chains(clover_chains))
 		goto fail;
 
-	for (int i = 0; i<COUNTOF(clover_chains); i++)
+	for (clover_chain_t *chain = clover_chains; chain->name; chain++)
 	{
-		clover_chain_t *chain = &clover_chains[i];
-
 		if (!chain->enabled)
 			continue;
 
@@ -274,10 +271,8 @@ static void slt2008_detect(bool hotplug)
 
 	fail:
 	applog(LOG_ERR, "init failed, exiting");
-	for (int i = 0; i<COUNTOF(clover_chains); i++)
+	for (clover_chain_t *chain = clover_chains; chain->name; chain++)
 	{
-		clover_chain_t *chain = &clover_chains[i];
-
 		if (chain->power)
 		{
 			powerdown(chain);

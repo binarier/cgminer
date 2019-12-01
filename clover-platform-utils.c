@@ -56,52 +56,6 @@ bool clover_read_board_temp(clover_chain_t *chain, float *temp)
 	return true;
 }
 
-bool clover_eeprom_read(clover_chain_t *chain, clover_eeprom_t *eeprom)
-{
-	char buf[200];
-	sprintf(buf, "/sys/bus/i2c/devices/%d-%04x/eeprom", chain->i2c_bus, chain->eeprom_addr);
-	int n;
-	if (!file_readall(buf, (char *)eeprom, sizeof(*eeprom), NULL))
-	{
-		applog(LOG_WARNING, "failed to read eeprom data");
-		return false;
-	}
-
-	crc crc8 = crcFast((unsigned char *)eeprom, sizeof(*eeprom)-1);
-
-	if (crc8 != eeprom->crc8)
-	{
-		applog(LOG_WARNING, "eeprom crc8 not valid");
-		return false;
-	}
-
-	if (eeprom->magic != CLOVER10_EEPROM_MAGIC)
-	{
-		applog(LOG_WARNING, "eeprom magic byte not valid");
-		return false;
-	}
-
-	//TODO verify version
-
-	return true;
-}
-
-bool clover_eeprom_write(clover_chain_t *chain, clover_eeprom_t *eeprom)
-{
-	char buf[200];
-	sprintf(buf, "/sys/bus/i2c/devices/%d-%04x/eeprom", chain->i2c_bus, chain->eeprom_addr);
-	eeprom->magic = CLOVER10_EEPROM_MAGIC;
-	eeprom->version = CLOVER10_EEPROM_VERSION;
-	eeprom->crc8 = crcFast((unsigned char *)eeprom, sizeof(*eeprom)-1);
-
-	if (!file_writeall(buf, (char *)eeprom, sizeof(*eeprom)))
-	{
-		applog(LOG_WARNING, "failed to write eeprom data");
-		return false;
-	}
-	return true;
-}
-
 void clover_zero_stats(struct cgpu_info *cgpu)
 {
 	clover_chain_t *chain = cgpu->device_data;

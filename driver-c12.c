@@ -31,13 +31,8 @@ int opt_clover_update_interval = 60;
 int opt_clover_rx_fifo_length = 8;
 int opt_clover_device_diff = 128;
 int opt_clover_pool_interval_ms = 100;
-int opt_clover_device_freq = 520;
 float opt_clover_freq_bias = 0;		// greatest freq diff / target freq
 bool opt_clover_dump_work = false;
-int opt_clover_voltage_levels = 36;
-int opt_clover_level_chips = 3;
-int opt_clover_level_voltage_mv = 325;
-int opt_clover_level_voltage_start_mv = 400;
 int opt_clover_core_powerup_delay_ms = 1;
 int opt_clover_fan_min = 0;
 float opt_clover_target_temp = 70;
@@ -78,11 +73,12 @@ int g_effective_cores = 0;
 
 
 // hardware layout
-static clover_chain_t clover10_chains[] = {
+static clover_chain_t c12_chains[] = {
 		{.name = "1",  .gpio_reset = 32 * 6 + 0, .gpio_cfg = 32 * 6 + 4, .gpio_plug = 32 * 4 + 1,		.spi_bus = 1,	.spi_cs = 0, .i2c_bus = 0, .led = "hash_led0", .eeprom_addr = 0x50, .board_temp_addr = 0x48,},
 		{.name = "2",  .gpio_reset = 32 * 6 + 1, .gpio_cfg = 32 * 6 + 5, .gpio_plug = 32 * 4 + 3,       .spi_bus = 1,	.spi_cs = 1, .i2c_bus = 0, .led = "hash_led1", .eeprom_addr = 0x51, .board_temp_addr = 0x49,},
 		{.name = "3",  .gpio_reset = 32 * 6 + 2, .gpio_cfg = 32 * 6 + 6, .gpio_plug = 32 * 4 + 5,		.spi_bus = 1,	.spi_cs = 2, .i2c_bus = 0, .led = "hash_led2", .eeprom_addr = 0x52, .board_temp_addr = 0x4a,},
 		{.name = "4",  .gpio_reset = 32 * 6 + 3, .gpio_cfg = 32 * 6 + 7, .gpio_plug = 32 * 4 + 7,		.spi_bus = 1,	.spi_cs = 3, .i2c_bus = 0, .led = "hash_led3", .eeprom_addr = 0x53, .board_temp_addr = 0x4b,},
+		{},
 };
 
 static voltage_control_t g_voltage_control = {
@@ -90,7 +86,7 @@ static voltage_control_t g_voltage_control = {
 	.pid_p = 25, .pid_i = 6, .pid_d = 0.5,
 	.min_voltage_mv = 11000, .max_voltage_mv = 16000,	//g1173
 	.chains = {
-		&clover10_chains[0], &clover10_chains[1], &clover10_chains[2], &clover10_chains[3], NULL,	//NULL for array guard
+		&c12_chains[0], &c12_chains[1], &c12_chains[2], &c12_chains[3], NULL,	//NULL for array guard
 	},
 	.ref_mutex = PTHREAD_MUTEX_INITIALIZER,
 };
@@ -100,10 +96,32 @@ static clover_fan_control_t cooling_fans[] = {
 		.pwm_chip = 0, .pwm_id = 0, .inversed_polarity=true,
 		.fan_count = 2, .speed_counter = "/dev/gpio-counter", .magnatic_poles = 8,
 		.pid_p = 10, .pid_i = 0.5, .pid_d = 0.5,
-		.chains = {&clover10_chains[0], &clover10_chains[1], &clover10_chains[2], &clover10_chains[3], NULL,	} //NULL for array guard
+		.chains = {&c12_chains[0], &c12_chains[1], &c12_chains[2], &c12_chains[3], NULL,	} //NULL for array guard
 	},
 };
 
+//static clover_board_type_t board_type_b = { 'B', 36, 3 };
+//static clover_board_type_t board_type_c = { 'C', 36, 2 };
+//static clover_board_type_t board_type_d = { 'D', 40, 3 };
+//static clover_board_type_t board_type_e = { 'E', 40, 2 };
+//static clover_board_type_t board_type_f = { 'F', 34, 3 };
+//
+//clover_miner_setup_t miner_setups[] = {
+//		//standard device
+//		{ .setup_code = "A4", .board_type = &board_type_d, .board_count = 4, .bin = 0x4, .chip_voltage = 320, .power_limit = 3100, .hash_power = 60},
+//		{ .setup_code = "A3", .board_type = &board_type_b, .board_count = 4, .bin = 0x3, .chip_voltage = 330, .power_limit = 3100, .hash_power = 55},
+//		{ .setup_code = "A2", .board_type = &board_type_d, .board_count = 3, .bin = 0x2, .chip_voltage = 345, .power_limit = 3100, .hash_power = 52},
+//		{ .setup_code = "A1", .board_type = &board_type_d, .board_count = 3, .bin = 0x1, .chip_voltage = 355, .power_limit = 3100, .hash_power = 52},
+//
+//		{ .setup_code = "A8", .board_type = &board_type_f, .board_count = 4, .bin = 0x8, .chip_voltage = 350, .power_limit = 3100, .hash_power = 52},
+//		{ .setup_code = "A7", .board_type = &board_type_f, .board_count = 4, .bin = 0x7, .chip_voltage = 340, .power_limit = 3100, .hash_power = 52},
+//		{ .setup_code = "A6", .board_type = &board_type_b, .board_count = 4, .bin = 0x6, .chip_voltage = 345, .power_limit = 3100, .hash_power = 52},
+//		{ .setup_code = "A5", .board_type = &board_type_d, .board_count = 3, .bin = 0x5, .chip_voltage = 370, .power_limit = 3100, .hash_power = 45},
+//		//sample device
+//		{ .setup_code = "S0", .board_type = &board_type_d, .board_count = 4, .bin = 0x6, .chip_voltage = 345, .power_limit = 3100, .hash_power = 52},
+//		{},
+//};
+//
 
 static pthread_t g_voltage_thread;
 static pthread_t g_yield_sampling_thread;
@@ -148,18 +166,6 @@ static inline void light_error_led()
 {
 	clover_led_set(ERROR_LED, "trigger", "timer");
 }
-
-static bool c12_enable_core(int spi_fd, uint8_t chip_id, uint8_t core_id, bool enable)
-{
-	//patch
-//	if (((opt_clks >> core_id) & 1) == 0)
-//	{
-//		applog(LOG_DEBUG, "skipping core enablement %d/%d/%d/%d", spi_fd, chip_id, core_id, enable);
-//		enable = false;
-//	}
-	return clover_enable_core(spi_fd, chip_id, core_id, enable);
-}
-
 
 static void *yield_sampling(void *v)
 {
@@ -337,9 +343,8 @@ static void *global_tuning(void *v)
 	//voltage_check(chain);
 
 	pthread_create(&g_yield_sampling_thread, NULL, yield_sampling, vc->chains);
-	for (int i=0;i<COUNTOF(clover10_chains);i++)
+	for (clover_chain_t *chain = c12_chains; chain->name; chain++)
 	{
-		clover_chain_t *chain = &clover10_chains[i];
 		pthread_create(&chain->tuning_core_thread, NULL, core_tuning, chain);
 	}
 
@@ -351,7 +356,7 @@ static void *global_tuning(void *v)
 	// ki : 0.002 mV / second / percent
     PID_init(&pid, 0, 0.002 * 100, 0.02, PID_Direction_Direct);
 //    PID_SetOutputLimits(&pid, -20, 20);
-    PID_SetOutputLimits(&pid, -5, 5);
+    PID_SetOutputLimits(&pid, -10, 10);
     PID_SetMode(&pid, PID_Mode_Automatic);
     PID_SetSampleTime(&pid, sample_time);
     pid.mySetpoint = opt_clover_tuning_factor;
@@ -435,7 +440,7 @@ static void *global_tuning(void *v)
 			float watt = vc->output_voltage_mv / 1000.0 * vc->power_current;
 
 			// not over power or lower voltage
-			if (watt <= opt_chain_power_limit || vc->pid.mySetpoint > opt_clover_level_voltage_mv + pid.myOutput)
+			if (watt <= opt_clover_power_limit_w || vc->pid.mySetpoint > opt_clover_level_voltage_mv + pid.myOutput)
 			{
 				vc->pid.mySetpoint = opt_clover_level_voltage_mv + pid.myOutput;
 
@@ -714,7 +719,6 @@ static void c12_detect(bool hotplug)
 			g_effective_cores++;
 		}
 	}
-//	opt_clover_tuning_factor *= (float)g_effective_cores/CLOVER_CORES_PER_CHIP;
 	applog(LOG_ERR, "%d effective cores, use global factor %.4f", g_effective_cores, opt_clover_tuning_factor);
 
 	g_power = power_init_g1303(opt_power_i2c_bus);
@@ -727,10 +731,8 @@ static void c12_detect(bool hotplug)
 	g_power->enable(g_power, false);
 	cgsleep_ms(1000);
 
-    for (int i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
+	for (clover_chain_t *chain = c12_chains; chain->name; chain++)
 	{
-		clover_chain_t *chain = &clover10_chains[i];
-
 		clover_led_set(chain->led, "trigger", "none");
 
         for (int j=0;j<COUNTOF(chain->level_bias_pid);j++)
@@ -763,10 +765,10 @@ static void c12_detect(bool hotplug)
 	}
 
 	// setup chains, enabled chain at the end
-	if (!clover_setup_chains(clover10_chains, COUNTOF(clover10_chains)))
+	if (!clover_setup_chains(c12_chains))
 		goto fail;
 
-	if (!clover_wait_for_cooling(clover10_chains, COUNTOF(clover10_chains), 35))
+	if (!clover_wait_for_cooling(c12_chains, 35))
 		goto fail;
 
 
@@ -784,10 +786,8 @@ static void c12_detect(bool hotplug)
 	//wait for power stable
 	cgsleep_ms(3000);
 
-	for (int i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
+	for (clover_chain_t *chain = c12_chains; chain->name; chain++)
 	{
-		clover_chain_t *chain = &clover10_chains[i];
-
 		if (!chain->enabled)
 			continue;
 
@@ -832,7 +832,10 @@ static void c12_detect(bool hotplug)
 
 		if (chain->eeprom_addr && opt_clover_update_eeprom)
 		{
-			clover_eeprom_write(chain, &chain->eeprom);
+			char filename[256];
+			sprintf(filename, "/sys/bus/i2c/devices/%d-%04x/eeprom", chain->i2c_bus, chain->eeprom_addr);
+
+			clover_eeprom_write(filename, &chain->eeprom);
 		}
 	}
 
@@ -843,9 +846,8 @@ static void c12_detect(bool hotplug)
 	}
 
 	//do initial voltage read before voltage control thread starts
-	for (int i = 0; i < COUNTOF(clover10_chains); i++)
+	for (clover_chain_t *chain = c12_chains; chain->name; chain++)
 	{
-		clover_chain_t *chain = &clover10_chains[i];
 		for (int j=0;chain->enabled && j<chain->chip_count;j++)
 		{
 			clover_chip_t *chip = &chain->chips[j];
@@ -857,10 +859,8 @@ static void c12_detect(bool hotplug)
 	}
 
 
-	for (int i = 0; i < COUNTOF(clover10_chains); i++)
+	for (clover_chain_t *chain = c12_chains; chain->name; chain++)
 	{
-		clover_chain_t *chain = &clover10_chains[i];
-
 		if (chain->enabled)
 		{
 			//create cgpu for the chip

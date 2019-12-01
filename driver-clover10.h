@@ -102,7 +102,7 @@ typedef struct
 	uint8_t temp_offsets[CLOVER10_MAX_CHAIN_CHIPS];
 	uint8_t reserved[256 - 2 - CLOVER10_MAX_CHAIN_CHIPS - 1];
 	uint8_t crc8;
-}clover_eeprom_t;
+}clover10_eeprom_t;
 
 struct _clover_chain
 {
@@ -144,7 +144,7 @@ struct _clover_chain
 	bool preheating;	//chain preheating and prevent from sending work
 	struct timeval init_time;
 	int spi_errors;
-	clover_eeprom_t eeprom;
+	clover10_eeprom_t eeprom;
 	//sensors and control
 	float avg_voltage_mv;
 	float avg_temp;
@@ -163,8 +163,8 @@ struct _clover_chain
 
 //board utils
 bool clover_read_board_temp(clover_chain_t *chain, float *temp);
-bool clover_eeprom_read(clover_chain_t *chain, clover_eeprom_t *eeprom);
-bool clover_eeprom_write(clover_chain_t *chain, clover_eeprom_t *eeprom);
+bool clover10_eeprom_read(clover_chain_t *chain, clover10_eeprom_t *eeprom);
+bool clover10_eeprom_write(clover_chain_t *chain, clover10_eeprom_t *eeprom);
 bool clover_fan_percent(clover_fan_control_t *fan, float percent);
 bool clover_soft_pwm_init(int gpio);
 bool clover_soft_pwm_set(int gpio, float duty_cycle_percent);
