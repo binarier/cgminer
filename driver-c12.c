@@ -795,6 +795,9 @@ power_cycle:
 		if (!chain->enabled)
 			continue;
 
+		for (int j=0;j<chain->chip_count;j++)
+			chain->chips[j].voltage = 0;
+
 		bool chain_broughtup = false;
 		float thresholds[] = {1.05, 1.03, 1.01};
 		int retry = 0;
