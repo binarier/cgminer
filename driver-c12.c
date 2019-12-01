@@ -827,6 +827,7 @@ static void c12_detect(bool hotplug)
 		if (!chain_broughtup)
 		{
 			applog(LOG_ERR, "chain %s failed, skipping", chain->name);
+			chain->enabled = false;
 			continue;
 		}
 
