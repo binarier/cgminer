@@ -769,20 +769,51 @@ static void c12_detect(bool hotplug)
 	if (!clover_wait_for_cooling(clover10_chains, COUNTOF(clover10_chains), 35))
 		goto fail;
 
-
 	// start initializing, disable chain on error
 	int boot_voltage_mv = opt_clover_level_voltage_start_mv * opt_clover_voltage_levels;
-	int power_cycle_limit = 5;
+	int power_cycle_limit = 100;
+
 	applog(LOG_WARNING, "Brining up chains with voltage %d mV", boot_voltage_mv);
 
-power_cycle:
-
-	if (!g_power->set_voltage(g_power, boot_voltage_mv) ||
-		!g_power->set_timeout(g_power, 30) ||
-		!g_power->enable(g_power, true))
+	for (int i=0;i<power_cycle_limit;i++)
 	{
-		applog(LOG_ERR, "power up to %d mV failed :%s", boot_voltage_mv, strerror(errno));
-		goto fail;
+		clover_chain_t *chain = clover10_chains;
+
+		if (!gpio_set(chain->gpio_reset, true))
+		{
+			applog(LOG_ERR, "assert reset failed");
+			goto fail;
+		}
+
+		if (!g_power->enable(g_power, false))
+		{
+			applog(LOG_ERR, "power down failed :%s", strerror(errno));
+			goto fail;
+		}
+
+		cgsleep_ms(100);
+
+		if (!g_power->set_voltage(g_power, boot_voltage_mv) ||
+			!g_power->set_timeout(g_power, 30) ||
+			!g_power->enable(g_power, true))
+		{
+			applog(LOG_ERR, "power up to %d mV failed :%s", boot_voltage_mv, strerror(errno));
+			goto fail;
+		}
+
+		cgsleep_ms(200);
+
+		if (!gpio_set(chain->gpio_reset, false))
+		{
+			applog(LOG_ERR, "assert reset failed");
+			goto fail;
+		}
+
+		uint32_t n;
+		if (clover_read_register(chain->spi_fd, 1, CLOVER_REG_SYSTEM, &n))
+			break;
+
+		applog(LOG_WARNING, "power up retrying : %d", i);
 	}
 
 	//wait for power stable
@@ -833,15 +864,6 @@ power_cycle:
 
 		if (!chain_broughtup)
 		{
-			if (power_cycle_limit--)
-			{
-				applog(LOG_WARNING, "Waiting 1000 ms before power cycling chains");
-				g_power->enable(g_power, false);
-				cgsleep_ms(1000);
-
-				goto power_cycle;
-			}
-
 			applog(LOG_ERR, "chain %s failed, skipping", chain->name);
 			chain->enabled = false;
 			continue;
