@@ -801,7 +801,7 @@ static bool bringup_chain(clover_chain_t *chain, int target_voltage_mv, bool byp
 
 						check_chip->disabled_core_count--;
 
-						applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open core to lower the voltage", check_chip->name, check_chip->voltage, target_voltage_mv / 1000.0);
+//						applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open core to lower the voltage", check_chip->name, check_chip->voltage, target_voltage_mv / 1000.0);
 
 						cgsleep_us(1000);
 
@@ -1049,7 +1049,7 @@ static void c12_detect(bool hotplug)
 				applog(LOG_ERR, "%d: %s", row, line);
 			}
 			g_power->enable(g_power, false);
-			return;
+			goto fail;
 		}
 
 		if (chain->eeprom_addr && opt_clover_update_eeprom)
@@ -1384,7 +1384,10 @@ static void c12_thread_shutdown(struct thr_info *thr)
 		{
 			if (g_power->enable(g_power, false))
 				applog(LOG_WARNING, "Main power down");
-
+			for (int i=0;i<COUNTOF(cooling_fans);i++)
+			{
+				clover_fan_shutdown(&cooling_fans[i]);
+			}
 		}
 		clover_led_set(chain->led, "trigger", "heartbeat");
     }
