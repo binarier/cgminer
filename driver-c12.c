@@ -259,14 +259,13 @@ static void *global_tuning(void *v)
 
 	RenameThreadF("global_tuning");
 
+	crlog(LOG_INFO,"Opening cores");
+
 	float start_mv = opt_clover_level_voltage_mv * 1.1;
 	float voltage_step_mv = start_mv - opt_clover_level_voltage_mv;
 	voltage_step_mv /= CLOVER_CORES_PER_CHIP;
-	uint64_t mask = 0;
 	for (int i = 0;i < CLOVER_CORES_PER_CHIP;i++)
 	{
-		mask <<=1;
-		mask |= 1;
 		for (clover_chain_t **p = vc->chains; *p; p++)
 		{
 			clover_chain_t *chain = *p;
@@ -277,12 +276,17 @@ static void *global_tuning(void *v)
 					int j = row * chain->level_chips + col;
 					clover_chip_t *chip = &chain->chips[j];
 
-					if (!clover_set_coremask(chain->spi_fd, chip->id, mask & opt_clks))
+					chip->core_mask <<=1;
+					chip->core_mask |= 1;
+
+					if (!clover_set_coremask(chain->spi_fd, chip->id, chip->core_mask & opt_clks))
 					{
 						applog(LOG_WARNING, "[%s.%s] set core mask failed, ignored",chain->name, chip->name);
 						usleep(100000);
 						continue;
 					}
+
+					chip->disabled_core_count--;
 
 					if (!clover_get_voltage(chain->spi_fd, chip->id, &chip->voltage, 1))
 					{
@@ -302,6 +306,49 @@ static void *global_tuning(void *v)
 		cgsleep_ms(5);
 	}
 	cgsleep_ms(1000);
+
+	crlog(LOG_WARNING,"Boosting from staging frequency %d", opt_clover_staging_freq);
+	bool freq_end = true;
+	int freq_step = 50;
+	for (int freq = opt_clover_staging_freq;clover_voltage_running(vc) && (freq < opt_clover_device_freq);freq += freq_step)
+	{
+		if (freq + freq_step > opt_clover_device_freq)
+			freq = opt_clover_device_freq;
+
+		crlog(LOG_WARNING, "Freq %d M", freq);
+		for (clover_chain_t **p = vc->chains; *p; p++)
+		{
+			clover_chain_t *chain = *p;
+			for (int col=0;chain->enabled && col<chain->level_chips;col++)
+			{
+				for (int row=0;chain->enabled && row<chain->voltage_levels;row++)
+				{
+					int j = row * chain->level_chips + col;
+					clover_chip_t *chip = &chain->chips[j];
+
+					int newpll = 1 - chip->pll;
+					if (clover_set_pll_n(chain->spi_fd, chip->id, newpll, freq) &&
+						clover_switch_pll(chain->spi_fd, chip->id, newpll))
+					{
+						chip->pll = newpll;
+						chip->device_freq = freq;
+					}
+
+					//back
+					newpll = 1 - chip->pll;
+					if (clover_set_pll_n(chain->spi_fd, chip->id, newpll, freq) &&
+						clover_switch_pll(chain->spi_fd, chip->id, newpll))
+					{
+						chip->pll = newpll;
+						chip->device_freq = freq;
+					}
+					if (opt_clover_core_powerup_delay_ms > 0)
+						cgsleep_ms(opt_clover_core_powerup_delay_ms);
+				}
+			}
+		}
+		cgsleep_us(100);
+	}
 
 	struct timeval preheat_start;
 	cgtime(&preheat_start);
@@ -700,6 +747,164 @@ static void *global_monitor(void *v)
 	return NULL;
 }
 
+static bool bringup_chain(clover_chain_t *chain, int target_voltage_mv, bool bypass_pll24m)
+{
+	if (!chain->enabled)
+		return true;
+
+	for (int try=0; try<5;try++)
+	{
+		if (!gpio_set(chain->gpio_reset, true))
+		{
+			applog(LOG_WARNING, "chain %s set reset failed, ignored", chain->name);
+			return false;
+		}
+		cgsleep_ms(10);
+		if (!gpio_set(chain->gpio_reset, false))
+		{
+			applog(LOG_WARNING, "chain %s set reset failed, ignored", chain->name);
+			return false;
+		}
+		cgsleep_ms(10);
+
+		for (int c=0; c<chain->chip_count;c++)
+		{
+			g_power->set_timeout(g_power, 180);
+
+			clover_chip_t *chip = &chain->chips[c];
+
+			//keep alive
+			float v;
+			g_power->get_voltage(g_power);
+
+			bool voltage_modified;
+			int iteration = 0;
+			do
+			{
+				voltage_modified = false;
+				for (int i=0;i<c;i++)
+				{
+					clover_chip_t *check_chip = &chain->chips[i];
+
+					for (int j=(CLOVER_CORES_PER_CHIP - check_chip->disabled_core_count);j<CLOVER_CORES_PER_CHIP;j++)
+					{
+						if (!clover_get_voltage(chain->spi_fd, check_chip->id, &check_chip->voltage, 2))
+							goto try_failed;
+
+						if (check_chip->voltage * 1000 <= target_voltage_mv)
+							break;
+
+						check_chip->core_mask <<= 1;
+						check_chip->core_mask |= 1;
+
+						clover_set_coremask(chain->spi_fd, check_chip->id, check_chip->core_mask);
+
+						check_chip->disabled_core_count--;
+
+						applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open core to lower the voltage", check_chip->name, check_chip->voltage, target_voltage_mv / 1000.0);
+
+						cgsleep_us(1000);
+
+						voltage_modified = true;
+					}
+				}
+				if (voltage_modified)
+					applog(LOG_WARNING, "voltage modified, chip %s, iteration %d", chip->name, ++iteration);
+			} while(voltage_modified);
+
+			applog(LOG_WARNING, "setting up chip %s", chip->name);
+			if (!clover_set_testmode(chain->spi_fd, chip->id, false))
+			{
+				applog(LOG_WARNING, "chip %s set testmode failed, ignored", chip->name);
+				goto try_failed;
+			}
+
+			if (bypass_pll24m && !clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_PLL24M, 0x80000000))
+			{
+				applog(LOG_WARNING, "chip %s bypass pll24m failed, ignored", chip->name);
+				goto try_failed;
+			}
+
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 1, opt_clover_staging_freq))
+			{
+				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
+				goto try_failed;
+			}
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, opt_clover_staging_freq))
+			{
+				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
+				goto try_failed;
+			}
+			if (!clover_switch_pll(chain->spi_fd, chip->id, 0))
+			{
+				applog(LOG_WARNING, "chip %s switch pll failed, ignored", chip->name);
+				goto try_failed;
+			}
+			if (!clover_pll_output(chain->spi_fd, chip->id, true))
+			{
+				applog(LOG_WARNING, "chip %s set pll output failed, ignored", chip->name);
+				goto try_failed;
+			}
+			if (!clover_set_difficulty(chain->spi_fd, chip->id, chip->device_diff))
+			{
+				applog(LOG_WARNING, "chip %s set difficulty failed, ignored", chip->name);
+				goto try_failed;
+			}
+			if (!clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_NTIME, opt_clover_ntime_offset))
+			{
+				applog(LOG_WARNING, "chip %s set ntime offset failed, ignored", chip->name);
+				goto try_failed;
+			}
+
+			if (!clover_enable_sensors(chain->spi_fd, chip->id, CLOVER_SENSORS_TEMP|CLOVER_SENSORS_VOLTAGE, true))
+			{
+				applog(LOG_WARNING, "chip %s enable sensors failed, ignored", chip->name);
+				goto try_failed;
+			}
+
+			if (!clover_set_adc_channel(chain->spi_fd, chip->id, 1))
+			{
+				applog(LOG_WARNING, "chip %s set adc failed, ignored", chip->name);
+				goto try_failed;
+			}
+
+			if (!clover_soft_reset(chain->spi_fd, chip->id))
+			{
+				applog(LOG_WARNING, "chip %s soft reset failed, ignored", chip->name);
+				goto try_failed;
+			}
+
+			cgsleep_ms(1);
+
+			if (!opt_clover_update_eeprom && chain->eeprom_addr)
+			{
+				chip->temp_offset = (int)chain->eeprom.body.temp_offsets[c] + 200;
+			}
+			else
+			{
+				float temp;
+				if (!clover_get_temp(chain->spi_fd, chip->id, &temp, chain->board_temp, 4))
+				{
+					applog(LOG_WARNING, "calibration of temp sensor failed, use defaut value %d", CLOVER10_DEFAULT_TEMP_OFFSET);
+					chip->temp_offset = CLOVER10_DEFAULT_TEMP_OFFSET;
+				}
+				else
+				{
+					chip->temp_offset = temp;
+				}
+				chain->eeprom.body.temp_offsets[c] = chip->temp_offset - 200;
+			}
+
+			chip->enabled = true;
+		}
+		return true;
+
+		try_failed:
+		applog(LOG_WARNING, "bringup retrying %d", try);
+	}
+	return false;
+}
+
 static void c12_detect(bool hotplug)
 {
 	if (hotplug)
@@ -771,44 +976,66 @@ static void c12_detect(bool hotplug)
 	if (!clover_wait_for_cooling(c12_chains, 35))
 		goto fail;
 
-
 	// start initializing, disable chain on error
 	int boot_voltage_mv = opt_clover_level_voltage_start_mv * opt_clover_voltage_levels;
+	int power_cycle_limit = 100;
+
 	applog(LOG_WARNING, "Brining up chains with voltage %d mV", boot_voltage_mv);
-	if (!g_power->set_voltage(g_power, boot_voltage_mv) ||
-		!g_power->set_timeout(g_power, 30) ||
-		!g_power->enable(g_power, true))
+
+	for (int i=0;i<power_cycle_limit;i++)
 	{
-		applog(LOG_ERR, "power up to %d mV failed :%s", boot_voltage_mv, strerror(errno));
-		goto fail;
+		clover_chain_t *chain = c12_chains;
+
+		if (!gpio_set(chain->gpio_reset, true))
+		{
+			applog(LOG_ERR, "assert reset failed");
+			goto fail;
+		}
+
+		if (!g_power->enable(g_power, false))
+		{
+			applog(LOG_ERR, "power down failed :%s", strerror(errno));
+			goto fail;
+		}
+
+		cgsleep_ms(100);
+
+		if (!g_power->set_voltage(g_power, boot_voltage_mv) ||
+			!g_power->set_timeout(g_power, 30) ||
+			!g_power->enable(g_power, true))
+		{
+			applog(LOG_ERR, "power up to %d mV failed :%s", boot_voltage_mv, strerror(errno));
+			goto fail;
+		}
+
+		cgsleep_ms(200);
+
+		if (!gpio_set(chain->gpio_reset, false))
+		{
+			applog(LOG_ERR, "assert reset failed");
+			goto fail;
+		}
+
+		uint32_t n;
+		if (clover_read_register(chain->spi_fd, 1, CLOVER_REG_SYSTEM, &n))
+			break;
+
+		applog(LOG_WARNING, "power up retrying : %d", i);
 	}
 
 	//wait for power stable
+	int total_voltage_mv = (opt_clover_level_voltage_start_mv - 10) * opt_clover_voltage_levels;
+
+	if (total_voltage_mv > 16500)
+		total_voltage_mv = 16500;
+	g_power->set_voltage(g_power, total_voltage_mv);
+
 	cgsleep_ms(3000);
 
 	for (clover_chain_t *chain = c12_chains; chain->name; chain++)
 	{
-		if (!chain->enabled)
-			continue;
-
-		bool chain_broughtup = false;
-		float thresholds[] = {1.05, 1.03, 1.01};
-		int retry = 0;
-
-		for (int j=0;(j<sizeof(thresholds)/sizeof(thresholds[0])) && !chain_broughtup;j++)
+		if (!bringup_chain(chain, opt_clover_level_voltage_start_mv, true))
 		{
-			if (retry)
-			{
-				applog(LOG_ERR, "chain %s failed, retrying %d in %d seconds with new voltage %d mV and threshold %.3f", chain->name, retry, opt_clover_chain_retry_interval_s, chain->startup_voltage_mv, thresholds[j]);
-				cgsleep_ms(opt_clover_chain_retry_interval_s * 1000);
-			}
-
-			if ((chain_broughtup = clover_bringup_chain(chain, thresholds[j] * opt_clover_level_voltage_start_mv, true)))
-				break;
-
-			gpio_set(chain->gpio_reset, true);
-
-			applog(LOG_WARNING, "chain %s init failed, current voltages:", chain->name);
 			for (int row=0;row<chain->voltage_levels;row++)
 			{
 				char line[200] = {0};
@@ -821,13 +1048,8 @@ static void c12_detect(bool hotplug)
 				}
 				applog(LOG_ERR, "%d: %s", row, line);
 			}
-			cgsleep_ms(2000);
-		}
-
-		if (!chain_broughtup)
-		{
-			applog(LOG_ERR, "chain %s failed, skipping", chain->name);
-			continue;
+			g_power->enable(g_power, false);
+			return;
 		}
 
 		if (chain->eeprom_addr && opt_clover_update_eeprom)
@@ -838,6 +1060,62 @@ static void c12_detect(bool hotplug)
 			clover_eeprom_write(filename, &chain->eeprom);
 		}
 	}
+//
+//	for (int i = 0; i<sizeof(clover10_chains) / sizeof(clover_chain_t); i++)
+//	{
+//		clover_chain_t *chain = &clover10_chains[i];
+//
+//		if (!chain->enabled)
+//			continue;
+//
+//		for (int j=0;j<chain->chip_count;j++)
+//			chain->chips[j].voltage = 0;
+//
+//		bool chain_broughtup = false;
+//		float thresholds[] = {1.02, 1.015, 1.01, 1.00};
+//		int retry = 0;
+//
+//		for (int j=0;(j<sizeof(thresholds)/sizeof(thresholds[0])) && !chain_broughtup;j++)
+//		{
+//			if (retry)
+//			{
+//				applog(LOG_ERR, "chain %s failed, retrying %d in %d seconds with new voltage %d mV and threshold %.3f", chain->name, retry, opt_clover_chain_retry_interval_s, chain->startup_voltage_mv, thresholds[j]);
+//				cgsleep_ms(opt_clover_chain_retry_interval_s * 1000);
+//			}
+//
+//			if ((chain_broughtup = clover_bringup_chain(chain, thresholds[j] * opt_clover_level_voltage_start_mv, true)))
+//				break;
+//
+//			gpio_set(chain->gpio_reset, true);
+//
+//			applog(LOG_WARNING, "chain %s init failed, current voltages:", chain->name);
+//			for (int row=0;row<chain->voltage_levels;row++)
+//			{
+//				char line[200] = {0};
+//				for (int col=0;col<chain->level_chips;col++)
+//				{
+//					clover_chip_t *chip = &chain->chips[row * chain->level_chips + col];
+//					char buf[200] = {0};
+//					sprintf(buf, "%.0f  ", chip->voltage * 1000);
+//					strcat(line, buf);
+//				}
+//				applog(LOG_ERR, "%d: %s", row, line);
+//			}
+//			cgsleep_ms(2000);
+//		}
+//
+//		if (!chain_broughtup)
+//		{
+//			applog(LOG_ERR, "chain %s failed, skipping", chain->name);
+//			chain->enabled = false;
+//			continue;
+//		}
+//
+//		if (chain->eeprom_addr && opt_clover_update_eeprom)
+//		{
+//			clover_eeprom_write(chain, &chain->eeprom);
+//		}
+//	}
 
 	for (int i = 0; i < COUNTOF(cooling_fans); i++)
 	{
@@ -858,7 +1136,7 @@ static void c12_detect(bool hotplug)
 		}
 	}
 
-
+	int enabled_chains = 0;
 	for (clover_chain_t *chain = c12_chains; chain->name; chain++)
 	{
 		if (chain->enabled)
@@ -872,11 +1150,17 @@ static void c12_detect(bool hotplug)
 			add_cgpu(cgpu);
 
 			clover_led_set(chain->led, "trigger", "default-on");
+
+			enabled_chains ++;
 		}
 		else
 		{
 			light_error_led();
 		}
+	}
+
+	if (enabled_chains == 0) {
+		goto fail;
 	}
 
 	cgsleep_ms(100);
@@ -897,7 +1181,14 @@ static void c12_detect(bool hotplug)
 	fail:
 	applog(LOG_ERR, "init failed, exiting");
 	if (g_power)
+	{
 		g_power->enable(g_power, false);
+		g_power = NULL;
+	}
+	for (int i=0;i<COUNTOF(cooling_fans);i++)
+	{
+		clover_fan_shutdown(&cooling_fans[i]);
+	}
 	return;
 }
 

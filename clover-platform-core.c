@@ -8,8 +8,9 @@ int opt_clover_level_chips = 0;
 int opt_clover_level_voltage_mv = 0;
 int opt_clover_device_freq = 0;
 int opt_clover_power_limit_w = 3150;
+int opt_clover_staging_freq = 100;
 
-int opt_clover_level_voltage_start_mv = 400;
+int opt_clover_level_voltage_start_mv = 410;
 char *opt_clover_setup = NULL;
 
 bool clover_setup_chains(clover_chain_t chains[])
@@ -71,11 +72,11 @@ bool clover_setup_chains(clover_chain_t chains[])
 				memset(&chain->eeprom, 0, sizeof(chain->eeprom));
 				memcpy(&chain->eeprom.header.serial, default_serial, sizeof(clover_serial_t));
 				applog(LOG_WARNING, "using default serial:%s", default_serial);
-				applog(LOG_WARNING, "eeprom size %d", sizeof(chain->eeprom));
+				applog(LOG_WARNING, "eeprom size %ld", sizeof(chain->eeprom));
 			}
 			else
 			{
-				applog(LOG_WARNING, "eeprom read successfully for chain %s, serial %16.16s", chain->name, &chain->eeprom.header.serial);
+				applog(LOG_WARNING, "eeprom read successfully for chain %s, serial %16.16s", chain->name, (char *)&chain->eeprom.header.serial);
 
 				if (chain->eeprom.body.temp_offsets[0] == 0xff)
 				{
@@ -150,12 +151,12 @@ bool clover_setup_chains(clover_chain_t chains[])
 			chip->device_freq = opt_clover_device_freq;
 			chip->flush = true;
 			chip->temp_offset = CLOVER10_DEFAULT_TEMP_OFFSET;
-			chip->disabled_core_count = 0;
+			chip->disabled_core_count = CLOVER_CORES_PER_CHIP;
 			chip->yield_long_term = -1;
 			chip->yield_short_term = -1;
 			pthread_mutex_init(&chip->yield_mutex, NULL);
 			memset(chip->core_status, ' ', CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR);
-			sprintf(chip->name, "C-%d.%d", i, chip->id);
+			sprintf(chip->name, "C-%s.%d", chain->name, chip->id);
 		}
 
 		chain->enabled = true;
@@ -224,13 +225,12 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool b
 				return false;
 			}
 
-//			applog(LOG_WARNING, "chip %s set to %d", chip->name, init_freq);
-			if (!clover_set_pll_n(chain->spi_fd, chip->id, 1, chip->device_freq))
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 1, opt_clover_staging_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				return false;
 			}
-			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, chip->device_freq))
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, opt_clover_staging_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				return false;
@@ -302,10 +302,17 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool b
 			}
 
 			float thv = adjust_threshold_mv / 1000.0;
-			if (chip->voltage > thv)
+
+			for (int i=0;(chip->voltage > thv) && (i<CLOVER_CORES_PER_CHIP);i++)
 			{
-				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, 0x1);
-				applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open half core to lower the voltage", chip->name, chip->voltage, thv);
+				chip->core_mask <<= 1;
+				chip->core_mask |= 1;
+
+				clover_set_coremask(chain->spi_fd, chip->id, chip->core_mask);
+
+				chip->disabled_core_count--;
+
+				applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open core to lower the voltage", chip->name, chip->voltage, thv);
 
 				cgsleep_ms(10);
 
