@@ -70,6 +70,7 @@ typedef struct
 
 	//working part
 	bool enabled;
+	uint64_t core_mask;
 	int pll;
 	uint8_t rxfifo;
 	uint8_t txfifo;
@@ -252,4 +253,5 @@ extern int opt_clover_fan_min;
 extern char *opt_clover_profile;
 extern char *opt_clover_clk0;
 extern char *opt_clover_clk1;
+extern int opt_clover_staging_freq;
 #endif

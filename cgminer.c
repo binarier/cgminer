@@ -1852,6 +1852,10 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-level-chips",
 					opt_set_uintval, opt_show_intval, &opt_clover_level_chips,
 					 "Set number of chips per voltage level"),
+		OPT_WITH_ARG("--clover-staging-freq",
+					opt_set_uintval, opt_show_intval, &opt_clover_staging_freq,
+					 "Staging frequency in MHz"),
+
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",

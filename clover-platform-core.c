@@ -3,6 +3,7 @@
 
 #include "clover-platform.h"
 
+int opt_clover_staging_freq = 100;
 
 bool clover_setup_chains(clover_chain_t chains[], int count)
 {
@@ -75,13 +76,13 @@ bool clover_setup_chains(clover_chain_t chains[], int count)
 			chip->device_diff = opt_clover_device_diff;
 			chip->device_freq = opt_clover_device_freq - (opt_clover_freq_bias * opt_clover_device_freq) * (1 - fabs(((float)j / chain->chip_count) - 0.5) / 0.5);
 			chip->flush = true;
-			chip->temp_offset = 260;
 			chip->disabled_core_count = CLOVER_CORES_PER_CHIP;
+			chip->temp_offset = CLOVER10_DEFAULT_TEMP_OFFSET;
 			chip->yield_long_term = -1;
 			chip->yield_short_term = -1;
 			pthread_mutex_init(&chip->yield_mutex, NULL);
 			memset(chip->core_status, ' ', CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR);
-			sprintf(chip->name, "C10-%d.%d", i, chip->id);
+			sprintf(chip->name, "C10-%s.%d", chain->name, chip->id);
 		}
 
 		if (chain->eeprom_addr)
@@ -171,13 +172,12 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool b
 				return false;
 			}
 
-//			applog(LOG_WARNING, "chip %s set to %d", chip->name, init_freq);
-			if (!clover_set_pll_n(chain->spi_fd, chip->id, 1, chip->device_freq))
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 1, opt_clover_staging_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				return false;
 			}
-			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, chip->device_freq))
+			if (!clover_set_pll_n(chain->spi_fd, chip->id, 0, opt_clover_staging_freq))
 			{
 				applog(LOG_WARNING, "chip %s set pll failed, ignored", chip->name);
 				return false;
@@ -249,10 +249,17 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool b
 			}
 
 			float thv = adjust_threshold_mv / 1000.0;
-			if (chip->voltage > thv)
+
+			for (int i=0;(chip->voltage > thv) && (i<CLOVER_CORES_PER_CHIP);i++)
 			{
-				clover_write_register(chain->spi_fd, chip->id, CLOVER_REG_CLK1, 0x1);
-				applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open half core to lower the voltage", chip->name, chip->voltage, thv);
+				chip->core_mask <<= 1;
+				chip->core_mask |= 1;
+
+				clover_set_coremask(chain->spi_fd, chip->id, chip->core_mask);
+
+				chip->disabled_core_count--;
+
+				applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open core to lower the voltage", chip->name, chip->voltage, thv);
 
 				cgsleep_ms(10);
 
