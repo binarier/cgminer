@@ -309,7 +309,7 @@ static void *global_tuning(void *v)
 
 	crlog(LOG_WARNING,"Boosting from staging frequency %d", opt_clover_staging_freq);
 	bool freq_end = true;
-	int freq_step = 50;
+	int freq_step = 20;
 	for (int freq = opt_clover_staging_freq;clover_voltage_running(vc) && (freq < opt_clover_device_freq);freq += freq_step)
 	{
 		if (freq + freq_step > opt_clover_device_freq)
@@ -751,6 +751,10 @@ static bool bringup_chain(clover_chain_t *chain, int target_voltage_mv, bool byp
 {
 	if (!chain->enabled)
 		return true;
+	int total_voltage_mv = (opt_clover_level_voltage_start_mv - 10) * opt_clover_voltage_levels;
+
+	if (total_voltage_mv > 16500)
+		total_voltage_mv = 16500;
 
 	for (int try=0; try<5;try++)
 	{
@@ -769,7 +773,7 @@ static bool bringup_chain(clover_chain_t *chain, int target_voltage_mv, bool byp
 
 		for (int c=0; c<chain->chip_count;c++)
 		{
-			g_power->set_timeout(g_power, 180);
+			g_power->set_voltage(g_power, total_voltage_mv);
 
 			clover_chip_t *chip = &chain->chips[c];
 
@@ -1001,7 +1005,7 @@ static void c12_detect(bool hotplug)
 		cgsleep_ms(100);
 
 		if (!g_power->set_voltage(g_power, boot_voltage_mv) ||
-			!g_power->set_timeout(g_power, 30) ||
+			!g_power->set_timeout(g_power, 180) ||
 			!g_power->enable(g_power, true))
 		{
 			applog(LOG_ERR, "power up to %d mV failed :%s", boot_voltage_mv, strerror(errno));

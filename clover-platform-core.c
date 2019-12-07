@@ -8,7 +8,7 @@ int opt_clover_level_chips = 0;
 int opt_clover_level_voltage_mv = 0;
 int opt_clover_device_freq = 0;
 int opt_clover_power_limit_w = 3150;
-int opt_clover_staging_freq = 100;
+int opt_clover_staging_freq = 150;
 
 int opt_clover_level_voltage_start_mv = 410;
 char *opt_clover_setup = NULL;
