@@ -80,6 +80,8 @@ typedef struct
 
 	uint32_t disabled_core_count;
 
+	int spi_error;
+
 	//yield
 	uint64_t yield_diff1_nonces;	//current diff1 sum from startup
 	clover_yield_item yield_table[1000];
