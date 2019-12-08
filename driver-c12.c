@@ -842,7 +842,7 @@ static bool bringup_chain(clover_chain_t *chain, int target_voltage_mv, bool byp
 	if (!chain->enabled)
 		return true;
 
-	for (int retry = 1; retry < 5; retry++)
+	for (int retry = 1; retry < 10; retry++)
 	{
 		applog(LOG_WARNING, "bringup chain %s, attempt %d", chain->name, retry);
 
