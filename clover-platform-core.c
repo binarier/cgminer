@@ -80,7 +80,7 @@ bool clover_setup_chains(clover_chain_t chains[])
 
 				if (chain->eeprom.body.temp_offsets[0] == 0xff)
 				{
-					applog(LOG_WARNING, "Temperature sensor data not found, mark calibrate");
+					applog(LOG_WARNING, "Temperature sensor data not found, mark calibrating");
 					opt_clover_update_eeprom = true;
 				}
 
@@ -91,31 +91,6 @@ bool clover_setup_chains(clover_chain_t chains[])
 				applog(LOG_WARNING, "updating eeprom of chain %s", chain->name);
 				opt_clover_update_eeprom = true;
 			}
-
-//			if (has_eeprom)
-//			{
-//				crlog(LOG_WARNING, "chain %s init with serial %@.@s", chain->name, sizeof(clover_serial_t), szieof(clover_serial_t), &chain->eeprom.header.serial);
-//				//parse serial for board type
-//				clover_board_type_t *bt = NULL;
-//				for (clover_board_type_t *board_type = board_types; board_type->model_code; board_type++)
-//				{
-//					if (board_type->model_code == chain->eeprom.header.board[0])
-//					{
-//						bt = board_type ;
-//						break;
-//					}
-//				}
-//				if (bt)
-//				{
-//					crlog(LOG_WARNING, "use board type %c with %d x %d chips", bt->model_code, bt->level_chips, bt->voltage_levels);
-//					chain->voltage_levels = bt->voltage_levels;
-//					chain->level_chips = bt->level_chips;
-//				}
-//				else
-//				{
-//					crlog(LOG_WARNING, "UNKNOWN board type %c", bt->model_code);
-//				}
-//			}
 		}
 
 		chain->voltage_levels = opt_clover_voltage_levels;
