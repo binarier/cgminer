@@ -1006,7 +1006,7 @@ static void c12_detect(bool hotplug)
 		goto fatal;
 
 	// start initializing, disable chain on error
-	int boot_voltage_mv = MIN((opt_clover_level_voltage_start_mv - 5) * opt_clover_voltage_levels, 16500);
+	int boot_voltage_mv = MIN((opt_clover_level_voltage_start_mv - 10) * opt_clover_voltage_levels, 16500);
 	int power_cycle_limit = 100;
 
 	applog(LOG_WARNING, "Brining up chains with voltage %d mV", boot_voltage_mv);
