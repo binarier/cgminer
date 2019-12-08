@@ -657,9 +657,10 @@ static void *status_report(void *argv)
 					clover_chip_t *chip = r + col;
 					float core_rate = (float)g_effective_cores / CLOVER_CORES_PER_CHIP;
 					float hashpower = chip->device_freq * 1000000.0 * CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR * core_rate;
-					fprintf(fp, "R%-2dT%-2d  %3.0f  %3.1f  %3d  %3d  %3d  %3d  %6.2f%%  %6.2f%%|\t",
+					fprintf(fp, "R%-2dT%-2dE%-2d  %3.0f  %3.1f  %3d  %3d  %3d  %3d  %6.2f%%  %6.2f%%|\t",
 							chip->rxfifo,
 							chip->txfifo,
+							chip->spi_error,
 							chip->voltage * 1000,
 							chip->temp,
 							chip->temp_offset,
@@ -1213,6 +1214,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 		{
 			applog(LOG_WARNING, "[%s.%s] get voltage failed, ignored",chain->name, chip->name);
 			chip->voltage = 0;
+			chip->spi_error++;
 			chain->spi_errors++;
 		}
 
@@ -1221,6 +1223,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 		{
 			applog(LOG_ERR, "update status for chip %s failed", chip->name);
 			chip->temp = 0;
+			chip->spi_error++;
 			chain->spi_errors++;
 			continue;
 		}
@@ -1235,6 +1238,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 			if (!clover_read_nonce(chain->spi_fd, chip->id, &result))
 			{
 				applog(LOG_ERR, "read nonce from chip %s failed", chip->name);
+				chip->spi_error++;
 				chain->spi_errors++;
 				continue;
 			}
