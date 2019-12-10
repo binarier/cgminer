@@ -686,26 +686,26 @@ static void *status_report(void *argv)
 		}
 
 		//tunning
-		sprintf(buf, "%s-%s-tuning.csv", opt_clover_status, chain->name);
-		if (first)
-			fp = fopen(buf, "w");
-		else
-			fp = fopen(buf, "a");
-		if (!fp)
-		{
-			applog(LOG_ERR, "open file %s failed:%s", buf, strerror(errno));
-		}
-		else
-		{
-			if (chain->tuning_diff1_yield > 0)
-				fprintf(fp, "%.1f, %.3f, %.1f, %.0f\n",
-						chain->tuning_diff1_yield * 100,
-						g_voltage_control.output_voltage_mv / 1000.0,
-						g_voltage_control.power_current,
-						g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current);
-
-			fclose(fp);
-		}
+//		sprintf(buf, "%s-%s-tuning.csv", opt_clover_status, chain->name);
+//		if (first)
+//			fp = fopen(buf, "w");
+//		else
+//			fp = fopen(buf, "a");
+//		if (!fp)
+//		{
+//			applog(LOG_ERR, "open file %s failed:%s", buf, strerror(errno));
+//		}
+//		else
+//		{
+//			if (chain->tuning_diff1_yield > 0)
+//				fprintf(fp, "%.1f, %.3f, %.1f, %.0f\n",
+//						chain->tuning_diff1_yield * 100,
+//						g_voltage_control.output_voltage_mv / 1000.0,
+//						g_voltage_control.power_current,
+//						g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current);
+//
+//			fclose(fp);
+//		}
 
 		first = false;
 		cgsleep_ms(1000);
