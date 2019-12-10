@@ -1507,7 +1507,7 @@ static struct api_data *clover_api_diagnostic(struct cgpu_info *cgpu)
     struct api_data *root = NULL;
     clover_chain_t *chain = (clover_chain_t *)cgpu->device_data;
     char *enabled;
-	char buffer[16];
+	char buffer[64] = {0};
 
     if (chain->enabled)
         enabled = "Y";
@@ -1515,10 +1515,14 @@ static struct api_data *clover_api_diagnostic(struct cgpu_info *cgpu)
         enabled = "N";
 
     root = api_add_string(root, "Name", chain->name, true);
+
+	memcpy(buffer, &chain->eeprom.header.serial, sizeof(clover_serial_t));
+	root = api_add_string(root, "SN", buffer, true);
+
     root = api_add_string(root, "Enabled", enabled, true);
     root = api_add_int(root, "Freq", &opt_clover_device_freq, false);
     root = api_add_temp(root, "Temp", &chain->avg_temp, false);
-    root = api_add_volts(root, "Voltage", &chain->avg_voltage_mv, false);
+    root = api_add_volts(root, "V", &chain->avg_voltage_mv, false);
 
     clover_fan_control_t *fan = &cooling_fans[0];
     root = api_add_temp(root, "Fan", &fan->pid.myOutput, true);
