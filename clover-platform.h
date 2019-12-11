@@ -252,4 +252,5 @@ extern char *opt_clover_clk0;
 extern char *opt_clover_clk1;
 extern int opt_clover_power_limit_w;
 extern int opt_clover_staging_freq;
+extern int opt_clover_chip_class;
 #endif

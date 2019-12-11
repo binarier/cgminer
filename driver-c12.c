@@ -54,6 +54,8 @@ int opt_yield_sampling_interval_ms = 1000;
 int opt_yield_sampling_window = 180;
 int opt_chain_power_limit = 3100;
 int opt_power_i2c_bus = 0;
+bool opt_global_tuning_tracking = false;
+int opt_clover_chip_class = 0;
 
 extern bool no_work;
 
@@ -686,26 +688,29 @@ static void *status_report(void *argv)
 		}
 
 		//tunning
-//		sprintf(buf, "%s-%s-tuning.csv", opt_clover_status, chain->name);
-//		if (first)
-//			fp = fopen(buf, "w");
-//		else
-//			fp = fopen(buf, "a");
-//		if (!fp)
-//		{
-//			applog(LOG_ERR, "open file %s failed:%s", buf, strerror(errno));
-//		}
-//		else
-//		{
-//			if (chain->tuning_diff1_yield > 0)
-//				fprintf(fp, "%.1f, %.3f, %.1f, %.0f\n",
-//						chain->tuning_diff1_yield * 100,
-//						g_voltage_control.output_voltage_mv / 1000.0,
-//						g_voltage_control.power_current,
-//						g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current);
-//
-//			fclose(fp);
-//		}
+		if (opt_global_tuning_tracking)
+		{
+			sprintf(buf, "%s-%s-tuning.csv", opt_clover_status, chain->name);
+			if (first)
+				fp = fopen(buf, "w");
+			else
+				fp = fopen(buf, "a");
+			if (!fp)
+			{
+				applog(LOG_ERR, "open file %s failed:%s", buf, strerror(errno));
+			}
+			else
+			{
+				if (chain->tuning_diff1_yield > 0)
+					fprintf(fp, "%.1f, %.3f, %.1f, %.0f\n",
+							chain->tuning_diff1_yield * 100,
+							g_voltage_control.output_voltage_mv / 1000.0,
+							g_voltage_control.power_current,
+							g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current);
+
+				fclose(fp);
+			}
+		}
 
 		first = false;
 		cgsleep_ms(1000);
@@ -750,7 +755,8 @@ static void *global_monitor(void *v)
 
 bool setup_chip(clover_chain_t *chain, clover_chip_t *chip, bool bypass_pll24m, uint8_t *temp_offset_data)
 {
-	applog(LOG_WARNING, "setting up chip %s", chip->name);
+	if (chip->id == 1 || chip->id == chain->chip_count || chip->id % 20 == 0)
+		applog(LOG_WARNING, "setting up chip %s", chip->name);
 	if (!clover_set_testmode(chain->spi_fd, chip->id, false))
 	{
 		applog(LOG_WARNING, "chip %s set testmode failed, ignored", chip->name);
@@ -901,15 +907,13 @@ static bool bringup_chain(clover_chain_t *chain, int target_voltage_mv, bool byp
 
 						check_chip->disabled_core_count--;
 
-	//						applog(LOG_WARNING, "chip %s voltage %.4f over %.4f, open core to lower the voltage", check_chip->name, check_chip->voltage, target_voltage_mv / 1000.0);
-
-						cgsleep_us(100);
+						applog(LOG_INFO, "chip %s voltage %.4f over %.4f, open core to lower the voltage", check_chip->name, check_chip->voltage, target_voltage_mv / 1000.0);
 
 						voltage_modified = true;
 					}
 				}
 				if (voltage_modified)
-					applog(LOG_WARNING, "voltage modified, chip %s, iteration %d", chip->name, ++iteration);
+					applog(LOG_INFO, "voltage modified, chip %s, iteration %d", chip->name, ++iteration);
 			} while(voltage_modified);
 
 			if (!setup_chip(chain, chip, true, &chain->eeprom.body.temp_offsets[c]))
@@ -1008,7 +1012,7 @@ static void c12_detect(bool hotplug)
 
 	// start initializing, disable chain on error
 	int boot_voltage_mv = MIN((opt_clover_level_voltage_start_mv - 10) * opt_clover_voltage_levels, 16500);
-	int power_cycle_limit = 100;
+	int power_cycle_limit = 50;
 
 	applog(LOG_WARNING, "Brining up chains with voltage %d mV", boot_voltage_mv);
 
