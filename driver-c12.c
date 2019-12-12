@@ -1061,6 +1061,9 @@ static void c12_detect(bool hotplug)
 			bool has_failed = false;
 			for (clover_chain_t *chain = c12_chains; chain->name && !has_failed; chain++)
 			{
+				if (!chain->enabled)
+					continue;
+
 				if (!bringup_chain(chain, opt_clover_level_voltage_start_mv, true))
 				{
 					has_failed = true;
