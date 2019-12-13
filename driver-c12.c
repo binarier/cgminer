@@ -102,29 +102,6 @@ static clover_fan_control_t cooling_fans[] = {
 	},
 };
 
-//static clover_board_type_t board_type_b = { 'B', 36, 3 };
-//static clover_board_type_t board_type_c = { 'C', 36, 2 };
-//static clover_board_type_t board_type_d = { 'D', 40, 3 };
-//static clover_board_type_t board_type_e = { 'E', 40, 2 };
-//static clover_board_type_t board_type_f = { 'F', 34, 3 };
-//
-//clover_miner_setup_t miner_setups[] = {
-//		//standard device
-//		{ .setup_code = "A4", .board_type = &board_type_d, .board_count = 4, .bin = 0x4, .chip_voltage = 320, .power_limit = 3100, .hash_power = 60},
-//		{ .setup_code = "A3", .board_type = &board_type_b, .board_count = 4, .bin = 0x3, .chip_voltage = 330, .power_limit = 3100, .hash_power = 55},
-//		{ .setup_code = "A2", .board_type = &board_type_d, .board_count = 3, .bin = 0x2, .chip_voltage = 345, .power_limit = 3100, .hash_power = 52},
-//		{ .setup_code = "A1", .board_type = &board_type_d, .board_count = 3, .bin = 0x1, .chip_voltage = 355, .power_limit = 3100, .hash_power = 52},
-//
-//		{ .setup_code = "A8", .board_type = &board_type_f, .board_count = 4, .bin = 0x8, .chip_voltage = 350, .power_limit = 3100, .hash_power = 52},
-//		{ .setup_code = "A7", .board_type = &board_type_f, .board_count = 4, .bin = 0x7, .chip_voltage = 340, .power_limit = 3100, .hash_power = 52},
-//		{ .setup_code = "A6", .board_type = &board_type_b, .board_count = 4, .bin = 0x6, .chip_voltage = 345, .power_limit = 3100, .hash_power = 52},
-//		{ .setup_code = "A5", .board_type = &board_type_d, .board_count = 3, .bin = 0x5, .chip_voltage = 370, .power_limit = 3100, .hash_power = 45},
-//		//sample device
-//		{ .setup_code = "S0", .board_type = &board_type_d, .board_count = 4, .bin = 0x6, .chip_voltage = 345, .power_limit = 3100, .hash_power = 52},
-//		{},
-//};
-//
-
 static pthread_t g_voltage_thread;
 static pthread_t g_yield_sampling_thread;
 static power_control_t *g_power;
@@ -252,6 +229,19 @@ static void voltage_check(clover_chain_t *chain)
 			applog(LOG_WARNING, "Chip %s.%d POWER EXCEPTION, %.0fmV/%.0fmV", chain->name, chip->id, chip->voltage * 1000, avg * 1000);
 			cgevent_add(LOG_WARNING, "Chip %s.%d POWER EXCEPTION, %.0fmV/%.0fmV", chain->name, chip->id, chip->voltage * 1000, avg * 1000);
 		}
+	}
+}
+
+static void v33_reset()
+{
+	//A64 board patch to avoid I2C hanging situation
+	char *enable_filename = "/sys/class/regulator/regulator.10/enable";
+	if (access(enable_filename, F_OK))
+	{
+		applog(LOG_WARNING, "Restarting perpherial power supply for hashboard");
+		echofile(enable_filename, "0");
+		cgsleep_ms(300);
+		echofile(enable_filename, "1");
 	}
 }
 
@@ -950,6 +940,8 @@ static void c12_detect(bool hotplug)
 	crcInit();
 	clover_driver_init(0);
 	crlog = _log;
+
+	v33_reset();
 
 	uint32_t clk0 = strtoul(opt_clover_clk0, NULL, 0);
 	uint32_t clk1 = strtoul(opt_clover_clk1, NULL, 0);
