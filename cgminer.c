@@ -1864,8 +1864,9 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-chains",
 					opt_set_uintval, opt_show_intval, &opt_clover_chains,
 					 "Miner chains"),
-
-
+		OPT_WITH_ARG("--clover-fan-speed-threshold",
+				set_int_0_to_9999, NULL, &opt_clover_fan_speed_threshold,
+				opt_hidden),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",

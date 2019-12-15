@@ -360,7 +360,7 @@ static int64_t slt2008_scanwork(struct thr_info *thr)
 		{
 			applog(LOG_WARNING, "[%s.%s] get voltage failed, ignored",chain->name, chip->name);
 			chip->voltage = 0;
-			chain->spi_errors++;
+			chain->spi_errors += 1;
 		}
 
 		int temp_raw;
@@ -368,7 +368,7 @@ static int64_t slt2008_scanwork(struct thr_info *thr)
 		{
 			applog(LOG_ERR, "update status for chip %s failed", chip->name);
 			chip->temp = 0;
-			chain->spi_errors++;
+			chain->spi_errors += 1;
 			continue;
 		}
 		chip->temp = temp_raw - chip->temp_offset;
@@ -382,7 +382,7 @@ static int64_t slt2008_scanwork(struct thr_info *thr)
 			if (!clover_read_nonce(chain->spi_fd, chip->id, &result))
 			{
 				applog(LOG_ERR, "read nonce from chip %s failed", chip->name);
-				chain->spi_errors++;
+				chain->spi_errors += 1;
 				continue;
 			}
 

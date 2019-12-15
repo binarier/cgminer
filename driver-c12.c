@@ -30,13 +30,12 @@ int opt_clover_ntime_offset = 60;
 int opt_clover_update_interval = 60;
 int opt_clover_rx_fifo_length = 8;
 int opt_clover_device_diff = 128;
-int opt_clover_pool_interval_ms = 100;
-float opt_clover_freq_bias = 0;		// greatest freq diff / target freq
+`float opt_clover_freq_bias = 0;		// greatest freq diff / target freq
 bool opt_clover_dump_work = false;
 int opt_clover_core_powerup_delay_ms = 1;
 int opt_clover_fan_min = 0;
 float opt_clover_target_temp = 80;
-int opt_clover_fan_speed_threshold = 0; /* rpm */
+int opt_clover_fan_speed_threshold = 1000; /* rpm */
 char *opt_clover_status = NULL;
 int opt_clover_voltage_sample_interval_ms = 200;
 bool opt_clover_update_eeprom = false;
@@ -59,6 +58,8 @@ int opt_clover_chip_class = 0;
 int opt_clover_chains = 4;
 char *opt_clover_tuning_file = "/etc/clover-tuning";
 int opt_clover_tuning_file_interval_ms = 1000 * 1000;	//1000s
+float opt_clover_max_spi_error_rate_ps = 1;	//per second
+int opt_clover_core_tuning_interval_ms = 1000;
 
 extern bool no_work;
 
@@ -671,9 +672,12 @@ static void *core_tuning(void *v)
 
 	while(chain->enabled)
 	{
-		cgsleep_ms(1000);
+		cgsleep_ms(opt_clover_core_tuning_interval_ms);
+
 		if (no_work)
 			continue;
+
+		chain->spi_errors = fmax(chain->spi_errors - opt_clover_core_tuning_interval_ms / 1000.0 * opt_clover_max_spi_error_rate_ps, 0);
 
 		int max_row = -1;
 		int max_col = -1;
@@ -838,10 +842,14 @@ static void *status_report(void *argv)
 				fprintf(fp, "\n");
 			}
 
-			fprintf(fp, "Hashpower:%.0f MHz\tWU:%.2f\tyield:%.2lf%%\t%.3f V\t%.0f W\n", sum_hashpower / 1000000.0, sum_hashpower / 0xffffffffu / opt_clover_device_diff * 60,
+			fprintf(fp, "Hashpower:%.0f MHz\tWU:%.2f\tSPI Errors:%.2f\tyield:%.2lf%%\t%.3f V\t%.0f W\tTemp %.2f C\n",
+					sum_hashpower / 1000000.0,
+					sum_hashpower / 0xffffffffu / opt_clover_device_diff * 60,
+					chain->spi_errors,
 					chain->tuning_diff1_yield * 100 ,
 					g_voltage_control.output_voltage_mv / 1000.0,
-					g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current
+					g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current,
+					chain->avg_temp
 					);
 			fprintf(fp, "\n");
 
@@ -1388,7 +1396,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 
 	if (chain->spi_errors > opt_clover_spi_error_threshold)
 	{
-		applog(LOG_ERR, "chain %s failed too much (%d), disabling.", chain->name, chain->spi_errors);
+		applog(LOG_ERR, "chain %s failed too much (%.0f), disabling.", chain->name, chain->spi_errors);
 		chain->enabled = false;
 		light_error_led();
 	}
@@ -1417,7 +1425,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 			applog(LOG_WARNING, "[%s.%s] get voltage failed, ignored",chain->name, chip->name);
 			chip->voltage = 0;
 			chip->spi_error++;
-			chain->spi_errors++;
+			chain->spi_errors += 1;
 		}
 
 		int temp_raw;
@@ -1426,7 +1434,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 			applog(LOG_ERR, "update status for chip %s failed", chip->name);
 			chip->temp = 0;
 			chip->spi_error++;
-			chain->spi_errors++;
+			chain->spi_errors += 1;
 			continue;
 		}
 		chip->temp = temp_raw - chip->temp_offset;
@@ -1441,7 +1449,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 			{
 				applog(LOG_ERR, "read nonce from chip %s failed", chip->name);
 				chip->spi_error++;
-				chain->spi_errors++;
+				chain->spi_errors += 1;
 				continue;
 			}
 

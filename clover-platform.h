@@ -131,7 +131,7 @@ struct _clover_chain
 	PidType level_bias_pid[100];
 	bool preheating;	//chain preheating and prevent from sending work
 	struct timeval init_time;
-	int spi_errors;
+	float spi_errors;		//float for speed control
 	clover_eeprom_t eeprom;
 	//sensors and control
 	float avg_voltage_mv;
