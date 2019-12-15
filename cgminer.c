@@ -1861,6 +1861,9 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-chip-class",
 					opt_set_uintval, opt_show_intval, &opt_clover_chip_class,
 					 "Chip class"),
+		OPT_WITH_ARG("--clover-chains",
+					opt_set_uintval, opt_show_intval, &opt_clover_chains,
+					 "Miner chains"),
 
 
 #endif

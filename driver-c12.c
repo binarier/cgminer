@@ -35,7 +35,7 @@ float opt_clover_freq_bias = 0;		// greatest freq diff / target freq
 bool opt_clover_dump_work = false;
 int opt_clover_core_powerup_delay_ms = 1;
 int opt_clover_fan_min = 0;
-float opt_clover_target_temp = 70;
+float opt_clover_target_temp = 80;
 int opt_clover_fan_speed_threshold = 0; /* rpm */
 char *opt_clover_status = NULL;
 int opt_clover_voltage_sample_interval_ms = 200;
@@ -56,10 +56,11 @@ int opt_chain_power_limit = 3100;
 int opt_power_i2c_bus = 0;
 bool opt_global_tuning_tracking = false;
 int opt_clover_chip_class = 0;
+int opt_clover_chains = 4;
+char *opt_clover_tuning_file = "/etc/clover-tuning";
+int opt_clover_tuning_file_interval_ms = 1000 * 1000;	//1000s
 
 extern bool no_work;
-
-int opt_core_tuning_interval_ms = 500;
 
 bool shot_running_led = false;
 
@@ -73,6 +74,68 @@ uint64_t opt_clks;
 
 int g_effective_cores = 0;
 
+#define TUNING_FILE_VERSION 0x2
+
+typedef struct
+{
+	int sample_time_ms;
+	FloatType p;
+	FloatType i;
+	FloatType d;
+	PidDirectionType direction;
+	FloatType min;
+	FloatType max;
+} __attribute__((packed)) tuning_param_t;
+
+typedef struct
+{
+	uint32_t version;
+
+	//global voltage tuning
+	int voltage_levels;
+	int level_chips;
+	int device_freq;
+	int level_voltage_mv;
+	int targete_temp;
+	tuning_param_t global_param;
+	tuning_param_t level_bias_param;
+
+	//runtime values
+	FloatType global_input;
+	FloatType global_output;
+
+	struct {
+		clover_serial_t serial;
+		FloatType level_bias_input[100];
+		FloatType level_bias_output[100];
+	}chain_outputs[10];
+
+	crc crc8;
+} __attribute__((packed)) tuning_file_t;
+
+tuning_param_t g_global_tuning = {
+	.sample_time_ms = 5000,
+	.p = 0,
+	.i = 0.002 * 100,
+	.d = 0.02,
+	.direction = PID_Direction_Direct,
+	.min = -10,		//max 10mV lower
+	.max = 10,		//max 10mV higher
+};
+
+tuning_param_t g_level_bias = {
+	// p: 5mV / 100%; 0.005 V / 100%;
+	// i: 1mV / 60s ; 0.001 V / 60s = 0.001 V / (60 * 10) 100 ms
+	.sample_time_ms = 100,
+	.p = 0.005,
+	.i = 0.001 / 600 * 100,
+	.d = 0,
+	.direction = PID_Direction_Reverse,
+	.min = -0.015,
+	.max = 0.016,
+};
+
+PidType g_global_pid = {0};
 
 // hardware layout
 static clover_chain_t c12_chains[] = {
@@ -139,6 +202,13 @@ static void *running_led_control(void *v)
 		cgsleep_ms(2000);
 	}
 	return NULL;
+}
+
+static void setup_pid(PidType *pid, tuning_param_t *param)
+{
+	PID_init(pid, param->p, param->i, param->d, param->direction);
+	PID_SetSampleTime(pid, param->sample_time_ms);
+	PID_SetOutputLimits(pid, param->min, param->max);
 }
 
 static inline void light_error_led()
@@ -212,31 +282,134 @@ static double yield_table_window(clover_chip_t *chip, clover_yield_item yield_ta
 		return -1;
 }
 
-static void voltage_check(clover_chain_t *chain)
+static bool tuning_file_read(tuning_file_t *tuning_file, clover_chain_t *chains)
 {
-	float sum = 0, avg;
-	for (int i=0;i<chain->chip_count;i++)
+	ssize_t n;
+	if (!file_readall(opt_clover_tuning_file, (char *)tuning_file, sizeof(tuning_file_t), &n))
 	{
-		sum += chain->chips[i].voltage;
+		applog(LOG_WARNING, "tuning file %s not found or can't be read", opt_clover_tuning_file);
+		return false;
 	}
-	avg = sum / chain->chip_count;
 
-	for (int i=0;i<chain->chip_count;i++)
-	{
-		clover_chip_t *chip = &chain->chips[i];
-		if (fabs((chip->voltage - avg) / avg) > 0.06)
-		{
-			applog(LOG_WARNING, "Chip %s.%d POWER EXCEPTION, %.0fmV/%.0fmV", chain->name, chip->id, chip->voltage * 1000, avg * 1000);
-			cgevent_add(LOG_WARNING, "Chip %s.%d POWER EXCEPTION, %.0fmV/%.0fmV", chain->name, chip->id, chip->voltage * 1000, avg * 1000);
-		}
-	}
+    if (n != sizeof(tuning_file_t))
+    {
+    	applog(LOG_WARNING, "tuning file size mismatch %d / %d, using new", (int)n, (int)sizeof(tuning_file_t));
+    	return false;
+    }
+
+    crc crc_read = crcFast((char *)tuning_file, sizeof(tuning_file_t) - sizeof(crc));
+    if (crc_read != tuning_file->crc8)
+    {
+    	applog(LOG_WARNING, "tuning file crc mismatch %02x / %02x, using new", crc_read, tuning_file->crc8);
+    	return false;
+    }
+
+    if (tuning_file->version != TUNING_FILE_VERSION)
+    {
+    	applog(LOG_WARNING, "tuning file version mismatch %08x / %08x, using new", tuning_file->version, TUNING_FILE_VERSION);
+    	return false;
+    }
+
+    if (memcmp(&tuning_file->global_param, &g_global_tuning, sizeof(tuning_param_t)))
+    {
+    	applog(LOG_WARNING, "tuning file global param mismatch, using new");
+    	return false;
+    }
+
+    if (memcmp(&tuning_file->level_bias_param, &g_level_bias , sizeof(tuning_param_t)))
+    {
+    	applog(LOG_WARNING, "tuning file level bias param mismatch, using new");
+    	return false;
+    }
+
+    if (tuning_file->voltage_levels != opt_clover_voltage_levels)
+    {
+    	applog(LOG_WARNING, "tuning file voltage levels mismatch %d / %d, using new", tuning_file->voltage_levels, opt_clover_voltage_levels);
+    	return false;
+    }
+
+    if (tuning_file->level_chips != opt_clover_level_chips)
+    {
+    	applog(LOG_WARNING, "tuning file voltage levels mismatch %d / %d, using new", tuning_file->level_chips, opt_clover_level_chips);
+    	return false;
+    }
+
+    if (tuning_file->level_voltage_mv != opt_clover_level_voltage_mv)
+    {
+    	applog(LOG_WARNING, "tuning file level voltage mismatch %d / %d, using new", tuning_file->level_voltage_mv, opt_clover_level_voltage_mv);
+    	return false;
+    }
+
+    if (tuning_file->device_freq != opt_clover_device_freq)
+    {
+    	applog(LOG_WARNING, "tuning file device frequency mismatch %d / %d, using new", tuning_file->device_freq, opt_clover_device_freq);
+    	return false;
+    }
+
+    if (tuning_file->targete_temp != opt_clover_target_temp)
+    {
+    	applog(LOG_WARNING, "tuning file target temperature mismatch %d / %d, using new", tuning_file->targete_temp, opt_clover_target_temp);
+    	return false;
+    }
+
+    int i=0;
+    for (clover_chain_t *chain = chains; chain->name && i < COUNTOF(tuning_file->chain_outputs); chain++, i++)
+    {
+    	if (!chain->enabled)
+    		continue;
+    	if (memcmp(&chain->eeprom.header.serial, &tuning_file->chain_outputs[i].serial, sizeof(clover_serial_t)))
+    	{
+    		applog(LOG_WARNING, "chain %s serial mismatch %.*s / %.*s, using new",
+    				chain->name,
+    				(int)sizeof(clover_serial_t), (char *)&tuning_file->chain_outputs[i].serial,
+					(int)sizeof(clover_serial_t), (char *)&chain->eeprom.header.serial);
+    		return false;
+    	}
+    }
+
+	crlog(LOG_WARNING, "valid tuning file %s loaded", opt_clover_tuning_file);
+
+    return true;
 }
+
+static bool tuning_file_write()
+{
+	tuning_file_t tuning = {0};
+	tuning.version = TUNING_FILE_VERSION;
+	tuning.voltage_levels = opt_clover_voltage_levels;
+	tuning.level_chips = opt_clover_level_chips;
+	tuning.device_freq = opt_clover_device_freq;
+	tuning.level_voltage_mv = opt_clover_level_voltage_mv;
+	tuning.targete_temp = opt_clover_target_temp;
+	memcpy(&tuning.global_param, &g_global_tuning, sizeof(tuning_param_t));
+	memcpy(&tuning.level_bias_param, &g_level_bias, sizeof(tuning_param_t));
+
+	tuning.global_input = g_global_pid.myInput;
+	tuning.global_output = g_global_pid.myOutput;
+
+    for (int i=0;i<opt_clover_chains;i++)
+    {
+    	clover_chain_t *chain = &c12_chains[i];
+    	if (!chain->enabled)
+    		continue;
+    	memcpy(&tuning.chain_outputs[i].serial, &chain->eeprom.header.serial, sizeof(clover_serial_t));
+    	for (int j=0;j<chain->voltage_levels;j++)
+    	{
+    		tuning.chain_outputs[i].level_bias_output[j] = chain->level_bias[j];
+    	}
+    }
+
+    tuning.crc8 = crcFast((char *)&tuning, sizeof(tuning) - sizeof(crc));
+
+    return file_writeall(opt_clover_tuning_file, (char *)&tuning, sizeof(tuning));
+}
+
 
 static void v33_reset()
 {
 	//A64 board patch to avoid I2C hanging situation
 	char *enable_filename = "/sys/class/regulator/regulator.10/enable";
-	if (access(enable_filename, F_OK))
+	if (access(enable_filename, W_OK) == 0)
 	{
 		applog(LOG_WARNING, "Restarting perpherial power supply for hashboard");
 		echofile(enable_filename, "0");
@@ -389,21 +562,11 @@ static void *global_tuning(void *v)
 
 	applog(LOG_WARNING, "Starting auto voltage control");
 
-	PidType pid = {0};
-	int sample_time = 5000;
-	//use ID tunning, use slow approach to avoid power pike
-	// ki : 0.002 mV / second / percent
-    PID_init(&pid, 0, 0.002 * 100, 0.02, PID_Direction_Direct);
-//    PID_SetOutputLimits(&pid, -20, 20);
-    PID_SetOutputLimits(&pid, -10, 10);
-    PID_SetMode(&pid, PID_Mode_Automatic);
-    PID_SetSampleTime(&pid, sample_time);
-    pid.mySetpoint = opt_clover_tuning_factor;
-
     c = 0;
+    uint32_t tuning_time_ms = 0;
 	while(clover_voltage_running(&g_voltage_control))
 	{
-		cgsleep_ms(sample_time);
+		cgsleep_ms(g_global_tuning.sample_time_ms);
 
 		if (opt_clover_no_global_tuning || no_work)
 			continue;
@@ -472,20 +635,28 @@ static void *global_tuning(void *v)
 
 		if (global_yield_count)
 		{
-			pid.myInput = global_yield_sum / global_yield_count;
+			g_global_pid.myInput = global_yield_sum / global_yield_count;
 
-			PID_Compute(&pid);
+			PID_Compute(&g_global_pid);
 
 			float watt = vc->output_voltage_mv / 1000.0 * vc->power_current;
 
 			// not over power or lower voltage
-			if (watt <= opt_clover_power_limit_w || vc->pid.mySetpoint > opt_clover_level_voltage_mv + pid.myOutput)
+			if (watt <= opt_clover_power_limit_w || vc->pid.mySetpoint > opt_clover_level_voltage_mv + g_global_pid.myOutput)
 			{
-				vc->pid.mySetpoint = opt_clover_level_voltage_mv + pid.myOutput;
+				vc->pid.mySetpoint = opt_clover_level_voltage_mv + g_global_pid.myOutput;
 
 				if (c++ % 5 == 0)
-					applog(LOG_WARNING, "global tuning : %.4f, %.4f, %.3f, %.2f", pid.myInput, pid.myOutput, vc->output_voltage_mv / 1000.0, vc->output_voltage_mv / 1000.0 * vc->power_current);
+					applog(LOG_WARNING, "global tuning : %.4f, %.4f, %.3f, %.2f", g_global_pid.myInput, g_global_pid.myOutput, vc->output_voltage_mv / 1000.0, vc->output_voltage_mv / 1000.0 * vc->power_current);
 			}
+		}
+
+		tuning_time_ms += g_global_tuning.sample_time_ms;
+		if (tuning_time_ms > opt_clover_tuning_file_interval_ms)
+		{
+			applog(LOG_WARNING, "Writing tuning file %s", opt_clover_tuning_file);
+			tuning_file_write();
+			tuning_time_ms = 0;
 		}
 	}
 	return NULL;
@@ -953,6 +1124,10 @@ static void c12_detect(bool hotplug)
 			g_effective_cores++;
 		}
 	}
+
+	setup_pid(&g_global_pid, &g_global_tuning);
+    g_global_pid.mySetpoint = opt_clover_tuning_factor;
+
 	applog(LOG_ERR, "%d effective cores, use global factor %.4f", g_effective_cores, opt_clover_tuning_factor);
 
 	g_power = power_init_g1303(opt_power_i2c_bus);
@@ -969,13 +1144,8 @@ static void c12_detect(bool hotplug)
         for (int j=0;j<COUNTOF(chain->level_bias_pid);j++)
         {
         	PidType *pid = &chain->level_bias_pid[j];
-        	// p: 5mV / 100%; 0.005 V / 100%;
-        	// i: 1mV / 60s ; 0.001 V / 60s = 0.001 V / (60 * 10) 100 ms
-        	PID_SetSampleTime(pid, opt_core_tuning_interval_ms);
-        	PID_init(pid, 0.005, 0.001 / 600 * 100 , 0, PID_Direction_Reverse); //per percent
+        	setup_pid(pid, &g_level_bias);
         	pid->mySetpoint = opt_clover_tuning_factor;
-        	PID_SetOutputLimits(pid, -0.015, 0.015);
-        	PID_SetMode(pid, PID_Mode_Automatic);
         }
     }
 
@@ -1100,8 +1270,25 @@ static void c12_detect(bool hotplug)
 		PID_SetMode(&fan->pid, PID_Mode_Automatic);
 	}
 
-	for (clover_chain_t *chain = c12_chains; chain->name; chain++)
+	tuning_file_t tuning = {0};
+	bool tuning_valid = tuning_file_read(&tuning, c12_chains);
+
+	//restore pid
+	if (tuning_valid)
 	{
+		g_global_pid.myInput = tuning.global_input;
+		g_global_pid.myOutput = tuning.global_output;
+	}
+	else
+	{
+		tuning.global_input = opt_clover_tuning_factor;
+	}
+	PID_SetMode(&g_global_pid, PID_Mode_Automatic);
+
+	for (int i=0;i<opt_clover_chains;i++)
+	{
+		clover_chain_t *chain = &c12_chains[i];
+
 		if (chain->enabled)
 		{
 			//create cgpu for the chip
@@ -1113,6 +1300,21 @@ static void c12_detect(bool hotplug)
 			add_cgpu(cgpu);
 
 			clover_led_set(chain->led, "trigger", "default-on");
+
+			for (int j=0;j<COUNTOF(chain->level_bias_pid); j++)
+			{
+				if (tuning_valid)
+				{
+					chain->level_bias_pid[j].myInput = tuning.chain_outputs[i].level_bias_input[j];
+					chain->level_bias_pid[j].myOutput = tuning.chain_outputs[i].level_bias_output[j];
+					chain->level_bias[j] = tuning.chain_outputs[i].level_bias_output[j];
+				}
+				else
+				{
+					chain->level_bias_pid[j].myInput = opt_clover_tuning_factor;
+				}
+				PID_SetMode(&chain->level_bias_pid[j], PID_Mode_Automatic);
+			}
 		}
 		else
 		{
