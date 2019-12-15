@@ -1188,6 +1188,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 	{
 		applog(LOG_ERR, "chain %s failed too much (%d), disabling.", chain->name, chain->spi_errors);
 		chain->enabled = false;
+		light_error_led();
 	}
 
 	if (!chain->enabled)
