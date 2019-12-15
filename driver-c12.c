@@ -1390,6 +1390,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 	{
 		applog(LOG_ERR, "chain %s failed too much (%d), disabling.", chain->name, chain->spi_errors);
 		chain->enabled = false;
+		light_error_led();
 	}
 
 	if (!chain->enabled)
@@ -1691,10 +1692,10 @@ static struct api_data *clover_api_debug(struct cgpu_info *cgpu)
 
     dval = chain->tuning_diff1_yield * 100;
     root = api_add_double(root, "Yield", &dval, true);
-
+	/*
     fval = g_voltage_control.output_voltage_mv / 1000.0;
     root = api_add_volts(root, "Voltage", &fval, true);
-
+	*/
     root = api_add_volts(root, "Power Current", &g_voltage_control.power_current, true);
 
     fval = g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current;
