@@ -388,9 +388,9 @@ static bool tuning_file_write()
 	tuning.global_input = g_global_pid.myInput;
 	tuning.global_output = g_global_pid.myOutput;
 
-    for (int i=0;i<opt_clover_chains;i++)
+	int i=0;
+	for (clover_chain_t *chain = c12_chains; chain->name && i < COUNTOF(tuning.chain_outputs); chain++, i++)
     {
-    	clover_chain_t *chain = &c12_chains[i];
     	if (!chain->enabled)
     		continue;
     	memcpy(&tuning.chain_outputs[i].serial, &chain->eeprom.header.serial, sizeof(clover_serial_t));
@@ -1293,10 +1293,9 @@ static void c12_detect(bool hotplug)
 	}
 	PID_SetMode(&g_global_pid, PID_Mode_Automatic);
 
-	for (int i=0;i<opt_clover_chains;i++)
+	int i=0;
+	for (clover_chain_t *chain = c12_chains; chain->name && i < COUNTOF(tuning.chain_outputs); chain++, i++)
 	{
-		clover_chain_t *chain = &c12_chains[i];
-
 		if (chain->enabled)
 		{
 			//create cgpu for the chip
