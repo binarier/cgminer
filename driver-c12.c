@@ -168,6 +168,7 @@ static clover_fan_control_t cooling_fans[] = {
 
 static pthread_t g_voltage_thread;
 static pthread_t g_yield_sampling_thread;
+static pthread_t g_time_shift_monitor_thread;
 static power_control_t *g_power;
 
 static void *core_tuning(void *v);
@@ -419,6 +420,25 @@ static void v33_reset()
 	}
 }
 
+static void *time_shift_monitor(void *v)
+{
+	struct timeval last, now;
+	cgtime(&last);
+	while (42)
+	{
+		cgsleep_ms(1000 * 60);
+		cgtime(&now);
+		double shift = tdiff(&now, &last);
+
+		if (fabs(shift) > 3600)
+		{
+			applog(LOG_WARNING, "time shift detected (%.0lfs), zeroing stats", shift);
+			zero_stats();
+		}
+		memcpy(&last, &now, sizeof(last));
+	}
+}
+
 static void *global_tuning(void *v)
 {
 	voltage_control_t *vc = v;
@@ -556,6 +576,7 @@ static void *global_tuning(void *v)
 	//voltage_check(chain);
 
 	pthread_create(&g_yield_sampling_thread, NULL, yield_sampling, vc->chains);
+	pthread_create(&g_time_shift_monitor_thread, NULL, time_shift_monitor, NULL);
 	for (clover_chain_t *chain = c12_chains; chain->name; chain++)
 	{
 		pthread_create(&chain->tuning_core_thread, NULL, core_tuning, chain);
