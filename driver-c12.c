@@ -647,9 +647,9 @@ static void *global_tuning(void *v)
 			{
 				vc->pid.mySetpoint = opt_clover_level_voltage_mv + g_global_pid.myOutput;
 
-				if (c++ % 5 == 0)
-					applog(LOG_WARNING, "global tuning : %.4f, %.4f, %.3f, %.2f", g_global_pid.myInput, g_global_pid.myOutput, vc->output_voltage_mv / 1000.0, vc->output_voltage_mv / 1000.0 * vc->power_current);
 			}
+			if (c++ % 10 == 0)
+				applog(LOG_WARNING, "global tuning : %.4f, %.4f, %.4f, %.3f, %.2f", g_global_pid.myInput, g_global_pid.myOutput, vc->pid.mySetpoint, vc->output_voltage_mv / 1000.0, vc->output_voltage_mv / 1000.0 * vc->power_current);
 		}
 
 		tuning_time_ms += g_global_tuning.sample_time_ms;
