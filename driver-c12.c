@@ -1504,6 +1504,10 @@ static int64_t c12_scanwork(struct thr_info *thr)
 			{
 				applog(LOG_DEBUG, "invalid nonce of core id %d from chip %s.%s, nonce:%08x", core_id, chain->name, chip->name, result.nonce);
 			}
+			else if (!test_nonce_diff(work, result.nonce, chip->device_diff))
+			{
+				applog(LOG_DEBUG, "low diff nonce received from chip %s", chip->name);
+			}
 			else if (!submit_nonce(thr, work, result.nonce))
 			{
 				applog(LOG_DEBUG, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
