@@ -34,7 +34,7 @@ float opt_clover_freq_bias = 0;		// greatest freq diff / target freq
 bool opt_clover_dump_work = false;
 int opt_clover_core_powerup_delay_ms = 1;
 int opt_clover_fan_min = 0;
-float opt_clover_target_temp = 80;
+int opt_clover_target_temp = 80;
 int opt_clover_fan_speed_threshold = 1000; /* rpm */
 char *opt_clover_status = NULL;
 int opt_clover_voltage_sample_interval_ms = 200;
@@ -97,7 +97,7 @@ typedef struct
 	int level_chips;
 	int device_freq;
 	int level_voltage_mv;
-	int targete_temp;
+	int target_temp;
 	tuning_param_t global_param;
 	tuning_param_t level_bias_param;
 
@@ -348,9 +348,9 @@ static bool tuning_file_read(tuning_file_t *tuning_file, clover_chain_t *chains)
     	return false;
     }
 
-    if (tuning_file->targete_temp != opt_clover_target_temp)
+    if (tuning_file->target_temp != opt_clover_target_temp)
     {
-    	applog(LOG_WARNING, "tuning file target temperature mismatch %d / %d, using new", tuning_file->targete_temp, opt_clover_target_temp);
+    	applog(LOG_WARNING, "tuning file target temperature mismatch %d / %d, using new", tuning_file->target_temp, opt_clover_target_temp);
     	return false;
     }
 
@@ -382,7 +382,7 @@ static bool tuning_file_write()
 	tuning.level_chips = opt_clover_level_chips;
 	tuning.device_freq = opt_clover_device_freq;
 	tuning.level_voltage_mv = opt_clover_level_voltage_mv;
-	tuning.targete_temp = opt_clover_target_temp;
+	tuning.target_temp = opt_clover_target_temp;
 	memcpy(&tuning.global_param, &g_global_tuning, sizeof(tuning_param_t));
 	memcpy(&tuning.level_bias_param, &g_level_bias, sizeof(tuning_param_t));
 
@@ -556,7 +556,7 @@ static void *global_tuning(void *v)
 			avg_temp /= avg_count;
 
 		if (c++ % 10 == 0)
-			applog(LOG_WARNING, "waiting for %.1f C to enter auto voltage control, current %.1f C", opt_clover_target_temp, avg_temp);
+			applog(LOG_WARNING, "waiting for %d C to enter auto voltage control, current %.1f C", opt_clover_target_temp, avg_temp);
 		struct timeval now;
 		cgtime(&now);
 

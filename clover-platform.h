@@ -237,7 +237,7 @@ extern float opt_clover_voltage_i;
 extern float opt_clover_voltage_d;
 extern int opt_clover_voltage_sample_interval_ms;
 extern float opt_clover_freq_bias;
-extern float opt_clover_target_temp;
+extern int opt_clover_target_temp;
 extern bool opt_clover_update_eeprom;
 extern bool opt_clover_no_global_tuning;
 extern unsigned int opt_clover_closing_core;

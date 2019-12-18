@@ -1841,7 +1841,7 @@ static struct opt_table opt_config_table[] = {
 				opt_set_bool, &opt_clover_no_global_tuning,
 				"disable global tuning, which tunes chip voltage & count of closing core"),
 		OPT_WITH_ARG("--clover-target-temp",
-					opt_set_floatval, opt_show_floatval, &opt_clover_target_temp,
+					opt_set_intval, opt_show_intval, &opt_clover_target_temp,
 					 "Set target average chip temperature"),
 		OPT_WITH_ARG("--clover-device-diff",
 					opt_set_uintval, opt_show_intval, &opt_clover_device_diff,
