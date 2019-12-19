@@ -417,6 +417,7 @@ static void v33_reset()
 		echofile(enable_filename, "0");
 		cgsleep_ms(300);
 		echofile(enable_filename, "1");
+		cgsleep_ms(300);
 	}
 }
 
@@ -448,7 +449,7 @@ static void *global_tuning(void *v)
 	crlog(LOG_INFO,"Opening cores");
 
 	float start_mv = opt_clover_level_voltage_mv * 1.1;
-	float voltage_step_mv = start_mv - opt_clover_level_voltage_mv;
+	float voltage_step_mv = start_mv - (opt_clover_level_voltage_mv + g_global_pid.myOutput);
 	voltage_step_mv /= CLOVER_CORES_PER_CHIP;
 	for (int i = 0;i < CLOVER_CORES_PER_CHIP;i++)
 	{
