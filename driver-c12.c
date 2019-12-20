@@ -150,7 +150,7 @@ static clover_chain_t c12_chains[] = {
 static voltage_control_t g_voltage_control = {
 	.name = "global",
 	.pid_p = 25, .pid_i = 6, .pid_d = 0.5,
-	.min_voltage_mv = 11000, .max_voltage_mv = 16000,	//g1173
+	.min_voltage_mv = 11000, .max_voltage_mv = 15000,	//g1303
 	.chains = {
 		&c12_chains[0], &c12_chains[1], &c12_chains[2], &c12_chains[3], NULL,	//NULL for array guard
 	},
