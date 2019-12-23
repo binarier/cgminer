@@ -46,6 +46,23 @@ void *clover_voltage_control(void *v)
 		float sum_mv = 0;
 		int count = 0;
 
+		cgsleep_ms(opt_clover_voltage_sample_interval_ms);
+
+		cgtime(&now);
+
+		//keep alive
+		if (tdiff(&now, &last) > opt_clover_power_timeout_s / 2)
+		{
+			vc->power->get_voltage(vc->power);
+			cgtime(&last);
+		}
+
+		float current = vc->power->get_current(vc->power);
+		if (current > 0)
+		{
+			vc->power_current = current;
+		}
+
 		for (clover_chain_t **p = vc->chains; *p; p++)
 		{
 			clover_chain_t *chain = *p;
@@ -55,17 +72,6 @@ void *clover_voltage_control(void *v)
 
 			float chain_sum = 0;
 			int chain_count = 0;
-
-			cgsleep_ms(opt_clover_voltage_sample_interval_ms);
-
-			cgtime(&now);
-
-			//keep alive
-			if (tdiff(&now, &last) > opt_clover_power_timeout_s / 2)
-			{
-				vc->power->get_voltage(vc->power);
-				cgtime(&last);
-			}
 
 			for (int row = 0;row<chain->voltage_levels;row++)
 			{

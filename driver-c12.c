@@ -150,7 +150,7 @@ static clover_chain_t c12_chains[] = {
 static voltage_control_t g_voltage_control = {
 	.name = "global",
 	.pid_p = 25, .pid_i = 6, .pid_d = 0.5,
-	.min_voltage_mv = 11000, .max_voltage_mv = 15000,	//g1303
+	.min_voltage_mv = 11000, .max_voltage_mv = 16500,	//g1303
 	.chains = {
 		&c12_chains[0], &c12_chains[1], &c12_chains[2], &c12_chains[3], NULL,	//NULL for array guard
 	},
@@ -448,7 +448,7 @@ static void *global_tuning(void *v)
 
 	crlog(LOG_INFO,"Opening cores");
 
-	float start_mv = opt_clover_level_voltage_mv * 1.1;
+	float start_mv = vc->boot_setpoint_mv;
 	float voltage_step_mv = start_mv - (opt_clover_level_voltage_mv + g_global_pid.myOutput);
 	voltage_step_mv /= CLOVER_CORES_PER_CHIP;
 	for (int i = 0;i < CLOVER_CORES_PER_CHIP;i++)
@@ -489,7 +489,7 @@ static void *global_tuning(void *v)
 		}
 		if (clover_voltage_running(vc))
 			applog(LOG_WARNING, "core %d started", i);
-		vc->pid.mySetpoint = start_mv - i * voltage_step_mv;
+		vc->pid.mySetpoint -= voltage_step_mv;
 		cgsleep_ms(5);
 	}
 	cgsleep_ms(1000);
@@ -607,12 +607,6 @@ static void *global_tuning(void *v)
 			double sum = 0;
 			int yield_count = 0;
 
-			float current = vc->power->get_current(vc->power);
-			if (current > 0)
-			{
-				vc->power_current = current;
-			}
-
 			for (int i=0;i<chain->chip_count;i++)
 			{
 				clover_chip_t *chip = &chain->chips[i];
@@ -658,20 +652,26 @@ static void *global_tuning(void *v)
 
 		if (global_yield_count)
 		{
-			g_global_pid.myInput = global_yield_sum / global_yield_count;
+			float watt = vc->output_voltage_mv / 1000.0 * vc->power_current;
+			float bias = 0;
+			float global_yield = global_yield_sum / global_yield_count;
+
+			if (watt > opt_clover_power_limit_w)
+			{
+				float over_power = watt - opt_clover_power_limit_w;
+				bias = 1.6E-9 * pow(over_power, 4);
+				bias = fmin(bias, 0.5);
+				applog(LOG_WARNING, "Over power control: %.2f, %.4f", over_power, bias);
+			}
+
+			g_global_pid.myInput = global_yield + bias;
 
 			PID_Compute(&g_global_pid);
 
-			float watt = vc->output_voltage_mv / 1000.0 * vc->power_current;
+			vc->pid.mySetpoint = opt_clover_level_voltage_mv + g_global_pid.myOutput;
 
-			// not over power or lower voltage
-			if (watt <= opt_clover_power_limit_w || vc->pid.mySetpoint > opt_clover_level_voltage_mv + g_global_pid.myOutput)
-			{
-				vc->pid.mySetpoint = opt_clover_level_voltage_mv + g_global_pid.myOutput;
-
-			}
 			if (c++ % 10 == 0)
-				applog(LOG_WARNING, "global tuning : %.4f, %.4f, %.4f, %.3f, %.2f", g_global_pid.myInput, g_global_pid.myOutput, vc->pid.mySetpoint, vc->output_voltage_mv / 1000.0, vc->output_voltage_mv / 1000.0 * vc->power_current);
+				applog(LOG_WARNING, "global tuning : %.1f%% + %.1f%%, %.2f mV, %.2f mV, %.3f V, %.2f W", global_yield * 100, bias * 100, g_global_pid.myOutput, vc->pid.mySetpoint, vc->output_voltage_mv / 1000.0, vc->output_voltage_mv / 1000.0 * vc->power_current);
 		}
 
 		tuning_time_ms += g_global_tuning.sample_time_ms;
@@ -1203,7 +1203,7 @@ static void c12_detect(bool hotplug)
 		goto fatal;
 
 	// start initializing, disable chain on error
-	int boot_voltage_mv = MIN((opt_clover_level_voltage_start_mv - 10) * opt_clover_voltage_levels, 16500);
+	int boot_voltage_mv = MIN((opt_clover_level_voltage_start_mv - 10) * opt_clover_voltage_levels, g_voltage_control.max_voltage_mv);
 	int power_cycle_limit = 50;
 
 	applog(LOG_WARNING, "Brining up chains with voltage %d mV", boot_voltage_mv);
@@ -1355,7 +1355,7 @@ static void c12_detect(bool hotplug)
 
 	g_voltage_control.power = g_power;
 	g_voltage_control.boot_output_mv = boot_voltage_mv;
-	g_voltage_control.boot_setpoint_mv = opt_clover_level_voltage_start_mv;
+	g_voltage_control.boot_setpoint_mv = (float)boot_voltage_mv / opt_clover_voltage_levels;
 	pthread_create(&g_voltage_thread, NULL, clover_voltage_control, &g_voltage_control);
 
 
