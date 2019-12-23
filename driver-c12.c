@@ -1477,19 +1477,28 @@ static int64_t c12_scanwork(struct thr_info *thr)
 			if (cgpu->last_nonce == result.nonce)
 			{
 				if (!chain->preheating)
-					applog(LOG_WARNING, "nonce duplicated[%08x]", result.nonce);
+				{
+					inc_hw_errors(thr);
+					applog(LOG_DEBUG, "nonce duplicated[%08x]", result.nonce);
+				}
 				continue;
 			}
 			if (result.jobid >= CLOVER10_PENDING_WORKS)
 			{
 				if (!chain->preheating)
-					applog(LOG_ERR, "jobid invalid [%08x]", result.jobid);
+				{
+					inc_hw_errors(thr);
+					applog(LOG_DEBUG, "jobid invalid [%08x]", result.jobid);
+				}
 				continue;
 			}
 			if (result.subid >= CLOVER10_VMASK_NUM)
 			{
 				if (!chain->preheating)
-					applog(LOG_ERR, "subid invalid [%08x]", result.subid);
+				{
+					inc_hw_errors(thr);
+					applog(LOG_DEBUG, "subid invalid [%08x]", result.subid);
+				}
 				continue;
 			}
 
@@ -1503,14 +1512,17 @@ static int64_t c12_scanwork(struct thr_info *thr)
 			uint8_t core_id = (result.nonce >> 26) * CLOVER_MULTI_CORE_FACTOR + result.subid;
 			if (core_id >= CLOVER_CORES_PER_CHIP * CLOVER_MULTI_CORE_FACTOR)
 			{
+				inc_hw_errors(thr);
 				applog(LOG_DEBUG, "invalid nonce of core id %d from chip %s.%s, nonce:%08x", core_id, chain->name, chip->name, result.nonce);
 			}
 			else if (!test_nonce_diff(work, result.nonce, chip->device_diff))
 			{
+				inc_hw_errors(thr);
 				applog(LOG_DEBUG, "low diff nonce received from chip %s", chip->name);
 			}
 			else if (!submit_nonce(thr, work, result.nonce))
 			{
+				inc_hw_errors(thr);
 				applog(LOG_DEBUG, "invalid nonce from chip %s , %02x-%02x-%08x-%08x",
 				chip->name,
 				result.jobid,
