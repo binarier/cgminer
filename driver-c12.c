@@ -1761,15 +1761,22 @@ static struct api_data *clover_api_diagnostic(struct cgpu_info *cgpu)
     else
         enabled = "N";
 
-    root = api_add_string(root, "Name", chain->name, true);
+	double dev_runtime = cgpu_runtime(cgpu);
+	double mhs = cgpu->total_mhashes / dev_runtime;
+
+	root = api_add_string(root, "Name", chain->name, true);
 
 	memcpy(buffer, &chain->eeprom.header.serial, sizeof(clover_serial_t));
 	root = api_add_string(root, "SN", buffer, true);
 
     root = api_add_string(root, "Enabled", enabled, true);
+    root = api_add_int(root, "Chips", &chain->chip_count, false);
     root = api_add_int(root, "Freq", &opt_clover_device_freq, false);
     root = api_add_temp(root, "Temp", &chain->avg_temp, false);
     root = api_add_volts(root, "V", &chain->avg_voltage_mv, false);
+	root = api_add_elapsed(root, "Elapsed", &(total_secs), true);
+	root = api_add_mhs(root, "MHS 5m", &cgpu->rolling5, false);
+	root = api_add_mhs(root, "MHS av", &mhs, false);
 
     clover_fan_control_t *fan = &cooling_fans[0];
     root = api_add_temp(root, "Fan", &fan->pid.myOutput, true);
