@@ -217,10 +217,14 @@ static int64_t fpga_scanwork(struct thr_info *thr)
 			uint8_t core_id = (result.nonce >> 26) * CLOVER_MULTI_CORE_FACTOR + result.subid;
 			if (!test_nonce_diff(work, result.nonce, chip->device_diff))
 			{
-				applog(LOG_WARNING, "low diff nonce received from chip %s", chip->name);
-
 				uint64_t *hash64 = (uint64_t *)(work->hash + 24);
-				applog(LOG_WARNING, "got hash (64-bit MSB): [%"PRIX64"]", le64toh(*hash64));
+				applog(LOG_WARNING, "low diff nonce received from chip %s, got hash (64-bit MSB): [%"PRIX64"], %02x-%02x-%08x-%08x",
+						chip->name,
+						le64toh(*hash64),
+						result.jobid,
+						result.subid,
+						result.nonce,
+						result.ntime);
 			}
 			else if (!submit_nonce(thr, work, result.nonce))
 			{
