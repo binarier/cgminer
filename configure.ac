@@ -402,7 +402,11 @@ AC_ARG_ENABLE([clover-fpga],
 	)
 if test "x$cloverfpga" = xyes; then
 	AC_DEFINE([USE_CLOVER_FPGA], [1], [Defined to 1 if Clover FPGA is used])
+	AC_DEFINE([USE_VMASK], [1], [Defined to 1 if version mask rolling is wanted])
+	AC_DEFINE([USE_CLOVER_PLATFORM], [1], [Defined to 1 if clover platform utils is used])
+	drivercount=x$drivercount
 fi
+AM_CONDITIONAL([HAS_CLOVER_FPGA], [test x$cloverfpga = xyes])
 
 AM_CONDITIONAL([HAS_CLOVER_PLATFORM], [test "x$c12$slt2008$cloverfpga" != "xnonono"])
 
@@ -949,6 +953,12 @@ else
 	echo "  SLT2008.Clover.ASICs.: Disabled"
 fi
 
+if test "x$cloverfpga" = xyes; then
+	echo "  Clover.FPGA..........: Enabled"
+else
+	echo "  Clover.FPGA..........: Disabled"
+fi
+
 if test "x$cointerra" = xyes; then
 	echo "  Cointerra.ASICs......: Enabled"
 else
@@ -1023,7 +1033,7 @@ else
 fi
 
 #Add any new device to this, along with a no on the end of the test
-if test "x$avalon$avalon2$avalon4$avalon7$avalon_miner$bab$bflsc$bitforce$bitfury$bitfury16$blockerupter$clover10$c12$slt2008$hashfast$hashratio$icarus$klondike$knc$modminer$drillbit$minion$cointerra$bitmine_A1$ants1$ants2$ants3$sp10$sp30$dragonmint_t1" = xnononononononononononononononononononononononononononononono; then
+if test "x$avalon$avalon2$avalon4$avalon7$avalon_miner$bab$bflsc$bitforce$bitfury$bitfury16$blockerupter$clover10$c12$slt2008$cloverfpga$hashfast$hashratio$icarus$klondike$knc$modminer$drillbit$minion$cointerra$bitmine_A1$ants1$ants2$ants3$sp10$sp30$dragonmint_t1" = xnonononononononononononononononononononononononononononononono; then
 	echo
 	AC_MSG_ERROR([No mining devices configured in])
 	echo

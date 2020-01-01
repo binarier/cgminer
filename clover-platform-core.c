@@ -9,9 +9,21 @@ int opt_clover_level_voltage_mv = 0;
 int opt_clover_device_freq = 0;
 int opt_clover_power_limit_w = 3150;
 int opt_clover_staging_freq = 150;
+int opt_clover_spi_error_threshold = 100;
+bool opt_clover_update_eeprom = false;
+int opt_clover_fan_speed_threshold = 1000; /* rpm */
+char *opt_clover_status = NULL;
+char *opt_clover_clk0="0xffffffff";
+char *opt_clover_clk1="0x001fffff";
+bool opt_clover_no_global_tuning = false;
+int opt_clover_target_temp = 80;
+uint32_t opt_clover_device_mask = 0xffffffff;
+int opt_clover_ntime_offset = 60;
+int opt_clover_spi_speed = CLOVER_SPI_DEFAULT_SPEED;
+int opt_clover_chain_speed = CLOVER_SPI_DEFAULT_SPEED;
+int opt_clover_core_powerup_delay_ms = 1;
 
 int opt_clover_level_voltage_start_mv = 410;
-char *opt_clover_setup = NULL;
 
 bool clover_setup_chains(clover_chain_t chains[])
 {
@@ -367,7 +379,6 @@ bool clover_queue_full(struct cgpu_info *cgpu)
 		target->works[target->next_work_index] = work;
 		work->work_index = target->next_work_index;
 		target->next_work_index = (target->next_work_index + 1) % CLOVER10_PENDING_WORKS;
-
 		if (!clover_send_work(chain->spi_fd, target->id, work->midstates, work->data, work->work_index, target->flush))
 		{
 			applog(LOG_ERR, "write work to chip %s failed", target->name);

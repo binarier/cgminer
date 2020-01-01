@@ -24,31 +24,11 @@
 
 #include "clover-platform.h"
 
-int opt_clover_spi_speed = CLOVER_SPI_DEFAULT_SPEED;
-int opt_clover_chain_speed = CLOVER_SPI_DEFAULT_SPEED;
-int opt_clover_ntime_offset = 60;
-int opt_clover_update_interval = 60;
 int opt_clover_rx_fifo_length = 8;
 int opt_clover_device_diff = 128;
-float opt_clover_freq_bias = 0;		// greatest freq diff / target freq
-bool opt_clover_dump_work = false;
-int opt_clover_core_powerup_delay_ms = 1;
-int opt_clover_fan_min = 0;
-int opt_clover_target_temp = 80;
-int opt_clover_fan_speed_threshold = 1000; /* rpm */
-char *opt_clover_status = NULL;
-int opt_clover_voltage_sample_interval_ms = 200;
-bool opt_clover_update_eeprom = false;
-float opt_clover_odd_level_adc_bias_mv = 3;
-float opt_clover_even_level_adc_bias_mv = 1.2;
-bool opt_clover_no_global_tuning = false;
-unsigned int opt_clover_closing_core = 150;
-float opt_clover_closing_voltage_bias = 0;
-uint32_t opt_clover_device_mask = 0xffffffff;
 float opt_clover_tuning_factor = 0.99;
 int opt_clover_chain_retries = 4;
 int opt_clover_chain_retry_interval_s = 3;
-int opt_clover_spi_error_threshold = 100;
 int opt_yield_sampling_interval_ms = 1000;
 int opt_yield_sampling_window = 180;
 int opt_chain_power_limit = 3100;
@@ -65,8 +45,6 @@ extern bool no_work;
 
 bool shot_running_led = false;
 
-char *opt_clover_clk0="0xffffffff";
-char *opt_clover_clk1="0x001fffff";
 
 uint64_t opt_clks;
 
@@ -1775,8 +1753,8 @@ static struct api_data *clover_api_diagnostic(struct cgpu_info *cgpu)
     root = api_add_temp(root, "Temp", &chain->avg_temp, false);
     root = api_add_volts(root, "V", &chain->avg_voltage_mv, false);
 	root = api_add_elapsed(root, "Elapsed", &(total_secs), true);
-	root = api_add_mhs(root, "MHS 5m", &cgpu->rolling5, false);
-	root = api_add_mhs(root, "MHS av", &mhs, false);
+	root = api_add_mhs(root, "MHS5m", &cgpu->rolling5, false);
+	root = api_add_mhs(root, "MHSav", &mhs, false);
 
     clover_fan_control_t *fan = &cooling_fans[0];
     root = api_add_temp(root, "Fan", &fan->pid.myOutput, true);

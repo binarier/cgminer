@@ -1,6 +1,7 @@
 #include "clover-platform.h"
 
 int opt_clover_power_timeout_s = 30;
+int opt_clover_voltage_sample_interval_ms = 200;
 
 bool clover_voltage_running(voltage_control_t *vc)
 {

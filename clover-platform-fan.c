@@ -8,6 +8,7 @@
 int opt_clover_fan_control_interval_ms = 200;
 int opt_clover_fan_speed_sample_interval_ms = 500;
 int opt_clover_fan_error_max_ms = 3000;
+int opt_clover_fan_min = 0;
 
 bool clover_hard_pwm_init(int pwmchip, int pwmid)
 {

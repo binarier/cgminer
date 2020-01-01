@@ -259,6 +259,7 @@ static inline int fsync (int fd)
 	DRIVER_ADD_COMMAND(clover10) \
 	DRIVER_ADD_COMMAND(c12) \
 	DRIVER_ADD_COMMAND(slt2008) \
+	DRIVER_ADD_COMMAND(fpga) \
 	DRIVER_ADD_COMMAND(cointerra) \
 	DRIVER_ADD_COMMAND(dragonmintT1) \
 	DRIVER_ADD_COMMAND(hashfast) \

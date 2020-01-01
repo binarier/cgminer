@@ -174,6 +174,11 @@ cgminer_SOURCES += driver-slt2008.c
 cgminer_CPPFLAGS += -DCLOVER_C10V35R4
 endif
 
+if HAS_CLOVER_FPGA
+cgminer_SOURCES += driver-fpga.c
+cgminer_CPPFLAGS += -DCLOVER_C10V35R4
+endif
+
 if HAS_COINTERRA
 cgminer_SOURCES += driver-cointerra.c driver-cointerra.h
 endif

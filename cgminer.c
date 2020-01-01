@@ -1858,12 +1858,14 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-staging-freq",
 					opt_set_uintval, opt_show_intval, &opt_clover_staging_freq,
 					 "Staging frequency in MHz"),
-		OPT_WITH_ARG("--clover-chip-class",
-					opt_set_uintval, opt_show_intval, &opt_clover_chip_class,
-					 "Chip class"),
 		OPT_WITH_ARG("--clover-fan-speed-threshold",
 				set_int_0_to_9999, NULL, &opt_clover_fan_speed_threshold,
 				opt_hidden),
+#endif
+#ifdef USE_C12
+		OPT_WITH_ARG("--clover-chip-class",
+					opt_set_uintval, opt_show_intval, &opt_clover_chip_class,
+					 "Chip class"),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",

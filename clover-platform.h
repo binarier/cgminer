@@ -253,4 +253,19 @@ extern char *opt_clover_clk1;
 extern int opt_clover_power_limit_w;
 extern int opt_clover_staging_freq;
 extern int opt_clover_chip_class;
+extern int opt_clover_spi_error_threshold;
+extern bool opt_clover_update_eeprom;
+extern int opt_clover_fan_speed_threshold; /* rpm */
+extern char *opt_clover_status;
+extern char *opt_clover_clk0;
+extern char *opt_clover_clk1;
+extern bool opt_clover_no_global_tuning;
+extern int opt_clover_target_temp;
+extern uint32_t opt_clover_device_mask;
+extern int opt_clover_ntime_offset;
+extern int opt_clover_spi_speed;
+extern int opt_clover_chain_speed;
+extern int opt_clover_core_powerup_delay_ms;
+extern int opt_clover_voltage_sample_interval_ms;
+extern int opt_clover_fan_min;
 #endif
