@@ -52,10 +52,11 @@ typedef struct
 	//configuration part
 	char name[20];
 	uint8_t id;
-	uint32_t device_diff;
-	uint32_t device_freq;
+	int tuning_freq_bias;
 
 	//working part
+	uint32_t device_diff;
+	uint32_t device_freq;
 	bool enabled;
 	uint64_t core_mask;
 	int pll;
@@ -269,4 +270,6 @@ extern int opt_clover_chain_speed;
 extern int opt_clover_core_powerup_delay_ms;
 extern int opt_clover_voltage_sample_interval_ms;
 extern int opt_clover_fan_min;
+extern int opt_clover_core_tuning_interval_ms;
+extern int opt_clover_tuning_file_interval_ms;
 #endif

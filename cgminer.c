@@ -1861,11 +1861,17 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-fan-speed-threshold",
 				set_int_0_to_9999, NULL, &opt_clover_fan_speed_threshold,
 				opt_hidden),
+		OPT_WITHOUT_ARG("--clover-update-eeprom",
+				opt_set_bool, &opt_clover_update_eeprom,
+				"force update eeprom, make sure board is in stable temperature status"),
 #endif
 #ifdef USE_C12
 		OPT_WITH_ARG("--clover-chip-class",
 					opt_set_uintval, opt_show_intval, &opt_clover_chip_class,
 					 "Chip class"),
+		OPT_WITH_ARG("--clover-tuning-file-interval",
+					opt_set_uintval, opt_show_intval, &opt_clover_tuning_file_interval_ms,
+					 "tuning file writing interval in ms"),
 #endif
 #ifdef HAVE_LIBCURL
 	OPT_WITH_ARG("--btc-address",

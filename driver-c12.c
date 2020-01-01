@@ -40,6 +40,8 @@ char *opt_clover_tuning_file = "/etc/clover-tuning";
 int opt_clover_tuning_file_interval_ms = 1000 * 1000;	//1000s
 float opt_clover_max_spi_error_rate_ps = 1;	//per second
 int opt_clover_core_tuning_interval_ms = 1000;
+float opt_clover_freq_bias_rate = 0.05;
+int opt_clover_core_tuning_freq_step = 3;
 
 extern bool no_work;
 
@@ -54,6 +56,9 @@ uint64_t opt_clks;
 int g_effective_cores = 0;
 
 #define TUNING_FILE_VERSION 0x2
+#define TUNING_FILE_MAX_CHAIN_COUNT 10
+#define TUNING_FILE_MAX_LEVEL_COUNT 50
+#define TUNING_FILE_MAX_CHIP_COUNT 200
 
 typedef struct
 {
@@ -85,9 +90,10 @@ typedef struct
 
 	struct {
 		clover_serial_t serial;
-		FloatType level_bias_input[100];
-		FloatType level_bias_output[100];
-	}chain_outputs[10];
+		FloatType level_bias_input[TUNING_FILE_MAX_LEVEL_COUNT];
+		FloatType level_bias_output[TUNING_FILE_MAX_LEVEL_COUNT];
+		int chip_freq_bias[TUNING_FILE_MAX_CHIP_COUNT];
+	} __attribute__((packed)) chain_data[TUNING_FILE_MAX_CHAIN_COUNT];
 
 	crc crc8;
 } __attribute__((packed)) tuning_file_t;
@@ -333,17 +339,28 @@ static bool tuning_file_read(tuning_file_t *tuning_file, clover_chain_t *chains)
     }
 
     int i=0;
-    for (clover_chain_t *chain = chains; chain->name && i < COUNTOF(tuning_file->chain_outputs); chain++, i++)
+    for (clover_chain_t *chain = chains; chain->name && i < COUNTOF(tuning_file->chain_data); chain++, i++)
     {
     	if (!chain->enabled)
     		continue;
-    	if (memcmp(&chain->eeprom.header.serial, &tuning_file->chain_outputs[i].serial, sizeof(clover_serial_t)))
+    	if (memcmp(&chain->eeprom.header.serial, &tuning_file->chain_data[i].serial, sizeof(clover_serial_t)))
     	{
     		applog(LOG_WARNING, "chain %s serial mismatch %.*s / %.*s, using new",
     				chain->name,
-    				(int)sizeof(clover_serial_t), (char *)&tuning_file->chain_outputs[i].serial,
+    				(int)sizeof(clover_serial_t), (char *)&tuning_file->chain_data[i].serial,
 					(int)sizeof(clover_serial_t), (char *)&chain->eeprom.header.serial);
     		return false;
+    	}
+
+    	for (int j=0;j<chain->chip_count;j++)
+    	{
+    		int bias = tuning_file->chain_data[i].chip_freq_bias[j];
+    		if (abs(bias) > opt_clover_device_freq * opt_clover_freq_bias_rate)
+    		{
+    			applog(LOG_ERR, "chip freq bias data out of range:%d", bias);
+    			return false;
+    		}
+    		chain->chips[j].tuning_freq_bias = bias;
     	}
     }
 
@@ -368,14 +385,19 @@ static bool tuning_file_write()
 	tuning.global_output = g_global_pid.myOutput;
 
 	int i=0;
-	for (clover_chain_t *chain = c12_chains; chain->name && i < COUNTOF(tuning.chain_outputs); chain++, i++)
+	for (clover_chain_t *chain = c12_chains; chain->name && i < COUNTOF(tuning.chain_data); chain++, i++)
     {
     	if (!chain->enabled)
     		continue;
-    	memcpy(&tuning.chain_outputs[i].serial, &chain->eeprom.header.serial, sizeof(clover_serial_t));
+    	memcpy(&tuning.chain_data[i].serial, &chain->eeprom.header.serial, sizeof(clover_serial_t));
     	for (int j=0;j<chain->voltage_levels;j++)
     	{
-    		tuning.chain_outputs[i].level_bias_output[j] = chain->level_bias[j];
+    		tuning.chain_data[i].level_bias_output[j] = chain->level_bias[j];
+    	}
+
+    	for (int j=0;j<chain->chip_count;j++)
+    	{
+    		tuning.chain_data[i].chip_freq_bias[j] = chain->chips[j].device_freq - opt_clover_device_freq;
     	}
     }
 
@@ -473,12 +495,13 @@ static void *global_tuning(void *v)
 	cgsleep_ms(1000);
 
 	crlog(LOG_WARNING,"Boosting from staging frequency %d", opt_clover_staging_freq);
-	bool freq_end = true;
-	int freq_step = 20;
-	for (int freq = opt_clover_staging_freq;clover_voltage_running(vc) && (freq <= opt_clover_device_freq);freq += freq_step)
+	float freq_step = 0.1;
+	bool freq_changing;
+	//for (int freq = opt_clover_staging_freq;clover_voltage_running(vc) && (freq <= opt_clover_device_freq);freq += freq_step)
+	int freq = opt_clover_staging_freq;
+	do
 	{
-		if (freq + freq_step > opt_clover_device_freq)
-			freq = opt_clover_device_freq;
+		freq_changing = false;
 
 		crlog(LOG_WARNING, "Freq %d M", freq);
 		for (clover_chain_t **p = vc->chains; *p; p++)
@@ -491,29 +514,38 @@ static void *global_tuning(void *v)
 					int j = row * chain->level_chips + col;
 					clover_chip_t *chip = &chain->chips[j];
 
+					if (chip->device_freq >= opt_clover_device_freq + chip->tuning_freq_bias)
+						continue;
+
+					int newfreq = MIN(freq, opt_clover_device_freq + chip->tuning_freq_bias);
+
 					int newpll = 1 - chip->pll;
-					if (clover_set_pll_n(chain->spi_fd, chip->id, newpll, freq) &&
+					if (clover_set_pll_n(chain->spi_fd, chip->id, newpll, newfreq) &&
 						clover_switch_pll(chain->spi_fd, chip->id, newpll))
 					{
 						chip->pll = newpll;
-						chip->device_freq = freq;
+						chip->device_freq = newfreq;
 					}
 
 					//back
 					newpll = 1 - chip->pll;
-					if (clover_set_pll_n(chain->spi_fd, chip->id, newpll, freq) &&
+					if (clover_set_pll_n(chain->spi_fd, chip->id, newpll, newfreq) &&
 						clover_switch_pll(chain->spi_fd, chip->id, newpll))
 					{
 						chip->pll = newpll;
-						chip->device_freq = freq;
+						chip->device_freq = newfreq;
 					}
 					if (opt_clover_core_powerup_delay_ms > 0)
 						cgsleep_ms(opt_clover_core_powerup_delay_ms);
+
+					freq_changing = true;
 				}
 			}
 		}
 		cgsleep_us(100);
-	}
+
+		freq *= 1 + freq_step;
+	} while(clover_voltage_running(vc) && freq_changing);
 
 	struct timeval preheat_start;
 	cgtime(&preheat_start);
@@ -712,8 +744,10 @@ static void *core_tuning(void *v)
 					clover_chip_t *chip = &chain->chips[row * chain->level_chips + col];
 					if (chip->yield_long_term == -1)
 						continue;
-					if (max_col == -1 ||
-						(chip->yield_long_term > chain->chips[row * chain->level_chips + max_col].yield_long_term && chip->device_freq < opt_clover_device_freq * 1.05))
+					if (chip->device_freq + opt_clover_core_tuning_freq_step >= opt_clover_device_freq * (1 + opt_clover_freq_bias_rate))
+						continue;	//cannot increase frequency any more
+
+					if (max_col == -1 || (chip->yield_long_term > chain->chips[row * chain->level_chips + max_col].yield_long_term))
 					{
 						max_row = row;
 						max_col = col;
@@ -729,8 +763,9 @@ static void *core_tuning(void *v)
 					clover_chip_t *chip = &chain->chips[row * chain->level_chips + col];
 					if (chip->yield_long_term == -1)
 						continue;
-					if (min_col == -1 ||
-						(chip->yield_long_term < chain->chips[row * chain->level_chips + min_col].yield_long_term && chip->device_freq > opt_clover_device_freq * 0.95))
+					if (chip->device_freq - opt_clover_core_tuning_freq_step <= opt_clover_device_freq * (1 - opt_clover_freq_bias_rate))
+						continue;	//cannot decrease frequency any more
+					if (min_col == -1 || (chip->yield_long_term < chain->chips[row * chain->level_chips + min_col].yield_long_term))
 					{
 						min_row = row;
 						min_col = col;
@@ -958,6 +993,9 @@ bool setup_chip(clover_chain_t *chain, clover_chip_t *chip, bool bypass_pll24m, 
 		applog(LOG_WARNING, "chip %s set pll output failed, ignored", chip->name);
 		return false;
 	}
+
+	chip->device_freq = opt_clover_staging_freq;
+
 	if (!clover_set_difficulty(chain->spi_fd, chip->id, chip->device_diff))
 	{
 		applog(LOG_WARNING, "chip %s set difficulty failed, ignored", chip->name);
@@ -1294,7 +1332,7 @@ static void c12_detect(bool hotplug)
 	PID_SetMode(&g_global_pid, PID_Mode_Automatic);
 
 	int i=0;
-	for (clover_chain_t *chain = c12_chains; chain->name && i < COUNTOF(tuning.chain_outputs); chain++, i++)
+	for (clover_chain_t *chain = c12_chains; chain->name && i < COUNTOF(tuning.chain_data); chain++, i++)
 	{
 		if (chain->enabled)
 		{
@@ -1312,15 +1350,23 @@ static void c12_detect(bool hotplug)
 			{
 				if (tuning_valid)
 				{
-					chain->level_bias_pid[j].myInput = tuning.chain_outputs[i].level_bias_input[j];
-					chain->level_bias_pid[j].myOutput = tuning.chain_outputs[i].level_bias_output[j];
-					chain->level_bias[j] = tuning.chain_outputs[i].level_bias_output[j];
+					chain->level_bias_pid[j].myInput = tuning.chain_data[i].level_bias_input[j];
+					chain->level_bias_pid[j].myOutput = tuning.chain_data[i].level_bias_output[j];
+					chain->level_bias[j] = tuning.chain_data[i].level_bias_output[j];
 				}
 				else
 				{
 					chain->level_bias_pid[j].myInput = opt_clover_tuning_factor;
 				}
 				PID_SetMode(&chain->level_bias_pid[j], PID_Mode_Automatic);
+			}
+
+			if (tuning_valid)
+			{
+				for (int j=0;j<chain->chip_count;j++)
+				{
+					chain->chips[j].tuning_freq_bias = tuning.chain_data[i].chip_freq_bias[j];
+				}
 			}
 		}
 		else
