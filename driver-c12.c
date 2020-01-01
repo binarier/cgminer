@@ -1784,5 +1784,5 @@ struct device_drv clover10_drv = {
 	.zero_stats = clover_zero_stats,
     .get_api_stats = clover_api_stats,
     .get_api_debug = clover_api_debug,
-    .get_api_diagnotic = clover_api_diagnostic
+    .get_api_diagnostic = clover_api_diagnostic
 };

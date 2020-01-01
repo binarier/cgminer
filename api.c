@@ -3566,8 +3566,8 @@ static void minerdiagstats(struct io_data *io_data, __maybe_unused SOCKETTYPE c,
 		cgpu = get_devices(j);
 
 		if (cgpu && cgpu->drv) {
-			if (cgpu->drv->get_api_diagnotic) {
-				extra = cgpu->drv->get_api_diagnotic(cgpu);
+			if (cgpu->drv->get_api_diagnostic) {
+				extra = cgpu->drv->get_api_diagnostic(cgpu);
 
                 if (extra != NULL) {
                     print_data(io_data, extra, isjson, isjson && (j > 0));
