@@ -64,3 +64,17 @@ void clover_zero_stats(struct cgpu_info *cgpu)
 		chain->chips[i].yield_nonces = 0;
 	}
 }
+
+void clover_dump_work(struct work *work)
+{
+	applog(LOG_WARNING, "Dumping work, jobid:%d", work->work_index);
+	for (int i=0;i<COUNTOF(work->midstates);i++)
+	{
+		char *hex = bin2hex(work->midstates[i], sizeof(work->midstates[i]));
+		applog(LOG_WARNING, "midstates[%d]:%s", i, hex);
+		free(hex);
+	}
+	char *data12 = bin2hex(work->data + 64, 12);
+	applog(LOG_WARNING, "data12:%s", data12);
+	free(data12);
+}

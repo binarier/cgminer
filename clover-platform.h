@@ -212,6 +212,7 @@ bool clover_bringup_chain(clover_chain_t *chain, int adjust_threshold_mv, bool b
 void clover_flush_work(struct cgpu_info *cgpu);
 bool clover_queue_full(struct cgpu_info *cgpu);
 void clover_zero_stats(struct cgpu_info *cgpu);
+void clover_dump_work(struct work *work);
 
 //option variables
 extern int opt_clover_rx_fifo_length;

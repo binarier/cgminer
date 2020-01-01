@@ -225,6 +225,7 @@ static int64_t fpga_scanwork(struct thr_info *thr)
 						result.subid,
 						result.nonce,
 						result.ntime);
+				clover_dump_work(work);
 			}
 			else if (!submit_nonce(thr, work, result.nonce))
 			{
