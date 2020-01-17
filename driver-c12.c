@@ -81,6 +81,7 @@ typedef struct
 	int device_freq;
 	int level_voltage_mv;
 	int target_temp;
+	uint64_t core_mask;
 	tuning_param_t global_param;
 	tuning_param_t level_bias_param;
 
@@ -337,6 +338,11 @@ static bool tuning_file_read(tuning_file_t *tuning_file, clover_chain_t *chains)
     	applog(LOG_WARNING, "tuning file target temperature mismatch %d / %d, using new", tuning_file->target_temp, opt_clover_target_temp);
     	return false;
     }
+    if (tuning_file->core_mask != opt_clks)
+    {
+    	applog(LOG_WARNING, "tuning file core mask mismatch %" PRIX64 " / %" PRIX64 ", using new", tuning_file->core_mask, opt_clks);
+    	return false;
+    }
 
     int i=0;
     for (clover_chain_t *chain = chains; chain->name && i < COUNTOF(tuning_file->chain_data); chain++, i++)
@@ -378,6 +384,7 @@ static bool tuning_file_write()
 	tuning.device_freq = opt_clover_device_freq;
 	tuning.level_voltage_mv = opt_clover_level_voltage_mv;
 	tuning.target_temp = opt_clover_target_temp;
+	tuning.core_mask = opt_clks;
 	memcpy(&tuning.global_param, &g_global_tuning, sizeof(tuning_param_t));
 	memcpy(&tuning.level_bias_param, &g_level_bias, sizeof(tuning_param_t));
 
@@ -1110,7 +1117,7 @@ static bool bringup_chain(clover_chain_t *chain, int target_voltage_mv, bool byp
 						check_chip->core_mask <<= 1;
 						check_chip->core_mask |= 1;
 
-						clover_set_coremask(chain->spi_fd, check_chip->id, check_chip->core_mask);
+						clover_set_coremask(chain->spi_fd, check_chip->id, check_chip->core_mask & opt_clks);
 
 						check_chip->disabled_core_count--;
 
@@ -1163,6 +1170,19 @@ static void c12_detect(bool hotplug)
 	uint32_t clk0 = strtoul(opt_clover_clk0, NULL, 0);
 	uint32_t clk1 = strtoul(opt_clover_clk1, NULL, 0);
 	opt_clks = (uint64_t)clk1 << 32 | clk0;
+
+	switch (opt_clover_chip_class)
+	{
+	case 0: break;
+	case 1:	opt_clks &= 0x1FFFFFFFFDFFFF; break;
+	case 2:	opt_clks &= 0x1FFFFFFFF9FFFF; break;
+	case 3:	opt_clks &= 0x1FFFFFFFF9FFFC; break;
+	case 4:	opt_clks &= 0x1FFFF8FFF9FFFC; break;
+	default:
+		applog(LOG_ERR, "invalid chip class %d", opt_clover_chip_class);
+		return;
+	}
+
 	for (int i=0;i<CLOVER_CORES_PER_CHIP;i++)
 	{
 		if ((opt_clks >> i) & 1)
