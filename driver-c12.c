@@ -105,7 +105,7 @@ tuning_param_t g_global_tuning = {
 	.i = 0.002 * 100,
 	.d = 0.02,
 	.direction = PID_Direction_Direct,
-	.min = -10,		//max 10mV lower
+	.min = -10,		//max 10mV lower, will be adjusted if chip_class is not zero
 	.max = 10,		//max 10mV higher
 };
 
@@ -1181,6 +1181,11 @@ static void c12_detect(bool hotplug)
 	default:
 		applog(LOG_ERR, "invalid chip class %d", opt_clover_chip_class);
 		return;
+	}
+
+	if (opt_clover_chip_class)
+	{
+		g_global_tuning.min -= 20;
 	}
 
 	for (int i=0;i<CLOVER_CORES_PER_CHIP;i++)
