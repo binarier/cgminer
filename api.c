@@ -21,6 +21,7 @@
 #include <limits.h>
 #include <sys/types.h>
 #include <jansson.h>
+#include <poll.h>
 
 #include "compat.h"
 #include "miner.h"
@@ -5254,9 +5255,37 @@ void api(int api_thr_id)
 					connectaddr, addrok ? "Accepted" : "Ignored");
 
 		if (addrok) {
+			struct pollfd fds[1];
+			nfds_t nfds = 1;
+			int timeout = 2000;
+			int poll_status;
+
+			memset(fds, 0, sizeof(fds));
+			fds[0].fd = c;
+			fds[0].events = POLLIN;
+
+			poll_status = poll(fds, nfds, timeout);
+
+			if (poll_status == 0) {
+				applog(LOG_DEBUG, "API: client timed out");
+				CLOSESOCKET(c);
+				continue;
+			}
+			else if (poll_status < 0) {
+				applog(LOG_DEBUG, "API: client poll failed");
+				CLOSESOCKET(c);
+				continue;
+			}
+
+			if (fds[0].revents != POLLIN) {
+				applog(LOG_DEBUG, "API: poll revents: %d", fds[0].revents);
+				CLOSESOCKET(c);
+				continue;
+			}
+
 			/* Accept only half the TMPBUFSIZ to account for space
 			 * potentially used by escaping chars. */
-			n = recv(c, &buf[0], TMPBUFSIZ / 2 - 1, 0);
+			n = recv(c, &buf[0], TMPBUFSIZ / 2 - 1, MSG_DONTWAIT);
 			if (SOCKETFAIL(n))
 				buf[0] = '\0';
 			else
