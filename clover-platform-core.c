@@ -24,6 +24,7 @@ int opt_clover_chain_speed = CLOVER_SPI_DEFAULT_SPEED;
 int opt_clover_core_powerup_delay_ms = 1;
 
 int opt_clover_level_voltage_start_mv = 410;
+bool opt_clover_debug = false;
 
 bool clover_setup_chains(clover_chain_t chains[])
 {

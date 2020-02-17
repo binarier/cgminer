@@ -1864,6 +1864,9 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITHOUT_ARG("--clover-update-eeprom",
 				opt_set_bool, &opt_clover_update_eeprom,
 				"force update eeprom, make sure board is in stable temperature status"),
+		OPT_WITHOUT_ARG("--clover-debug",
+				opt_set_bool, &opt_clover_debug,
+				opt_hidden),
 #endif
 #ifdef USE_C12
 		OPT_WITH_ARG("--clover-chip-class",

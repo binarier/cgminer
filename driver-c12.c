@@ -1163,7 +1163,9 @@ static void c12_detect(bool hotplug)
 
 	crcInit();
 	clover_driver_init(0);
-	crlog = _log;
+	if (opt_clover_debug) {
+		crlog = _log;
+	}
 
 	v33_reset();
 
