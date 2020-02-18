@@ -21,6 +21,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <poll.h>
 
 #include "compat.h"
 #include "util.h"
@@ -229,6 +230,12 @@ int callapi(char *command, char *host, short int port)
 		ret = 1;
 	}
 	else {
+		struct pollfd fds[1];
+		nfds_t nfds = 1;
+		int poll_status;
+		int timeout = 2000;
+		int retry = 3;
+
 		len = SOCKSIZ;
 		buf = malloc(len+1);
 		if (!buf) {
@@ -236,7 +243,7 @@ int callapi(char *command, char *host, short int port)
 			return 1;
 		}
 		p = 0;
-		while (42) {
+		while (retry-- > 0) {
 			if ((len - p) < 1) {
 				len += SOCKSIZ;
 				buf = realloc(buf, len+1);
@@ -246,7 +253,27 @@ int callapi(char *command, char *host, short int port)
 				}
 			}
 
-			n = recv(sock, &buf[p], len - p , 0);
+			memset(fds, 0, sizeof(fds));
+			fds[0].fd = sock;
+			fds[0].events = POLLIN;
+
+			poll_status = poll(fds, nfds, timeout);
+
+			if (poll_status == 0) {
+				continue;
+			}
+			else if (poll_status < 0) {
+				printf("Poll failed: %d\n", poll_status);
+				ret = 1;
+				break;
+			}
+
+			if (fds[0].revents != POLLIN) {
+				ret = 1;
+				break;
+			}
+
+			n = recv(sock, &buf[p], len - p , MSG_DONTWAIT);
 
 			if (SOCKETFAIL(n)) {
 				printf("Recv failed: %s\n", SOCKERRMSG);
