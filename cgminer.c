@@ -9576,6 +9576,8 @@ static void *test_pool_thread(void *arg)
 {
 	struct pool *pool = (struct pool *)arg;
 
+	RenameThreadF("TP%d", pool->pool_no);
+
 	if (!pool->blocking)
 		pthread_detach(pthread_self());
 retry:
