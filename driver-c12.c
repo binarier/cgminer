@@ -159,7 +159,7 @@ static power_control_t *g_power;
 static void *core_tuning(void *v);
 
 static void _log(int prio, const char *fmt, ...) {
-	if (opt_debug || prio != LOG_DEBUG) {
+	if (opt_clover_debug && (opt_debug || prio != LOG_DEBUG)) {
 		if (use_syslog || opt_log_output || prio <= opt_log_level) {
 			char tmp42[LOGBUFSIZ];
 			va_list args;
@@ -1163,9 +1163,7 @@ static void c12_detect(bool hotplug)
 
 	crcInit();
 	clover_driver_init(0);
-	if (opt_clover_debug) {
-		crlog = _log;
-	}
+	crlog = _log;
 
 	v33_reset();
 
@@ -1278,7 +1276,7 @@ static void c12_detect(bool hotplug)
 			goto fatal;
 		}
 
-		cgsleep_ms(300);
+		cgsleep_ms(800);
 
 		if (!gpio_set(first_chain->gpio_reset, false))
 		{
