@@ -3232,6 +3232,8 @@ rereceive:
 		if (method_val && parse_method(pool, sret)) {
 			free(sret);
 			sret = NULL;
+			json_decref(val);
+			val = NULL;
 			goto rereceive;
 		}
 	}
@@ -3719,7 +3721,7 @@ int cg_get_netid(struct network_id *nid)
     else {
         strcpy(nid->macaddr, "000000000000");
     }
-    
+
     ret = ioctl(fd, SIOCGIFADDR, &ifr);
     if (ret == 0) {
         strncpy(nid->ipaddr, inet_ntoa(((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr), 16);
@@ -3743,7 +3745,7 @@ int cg_get_netid(struct network_id *nid)
 void camp_str(const unsigned int *in, unsigned char *out, size_t len)
 {
     int i;
-    
+
     for (i = 0; i < len; i ++) {
         int pn = len - i - 1;
         int bn = pn % 4;
@@ -3841,7 +3843,7 @@ void camp_save(const unsigned char num)
             0xa50e7781, 0xe7bd73ac, 0x1feba545, 0x9836f1bd
         };
         unsigned char *p = buf + CAMP_FILE_OFFSET - 64;
-        
+
         mbedtls_entropy_context entropy;
         mbedtls_ctr_drbg_context ctr_drbg;
 
@@ -3853,7 +3855,7 @@ void camp_save(const unsigned char num)
 
         mbedtls_ctr_drbg_free(&ctr_drbg);
         mbedtls_entropy_free(&entropy);
-    
+
         data = num & 0xFF;
         data ^= 0x31;
 
@@ -4093,7 +4095,7 @@ static int camp_verify(const unsigned char *message, size_t msgLen, unsigned cha
         applog(LOG_ERR, "mbedtls_md failed %d", ret);
 #endif
         mbedtls_pk_free(&pk);
-        return ret;        
+        return ret;
     }
 
 #ifdef HAVE_CAMP_DEBUG
@@ -4107,11 +4109,11 @@ static int camp_verify(const unsigned char *message, size_t msgLen, unsigned cha
         applog(LOG_ERR, "mbedtls_pk_verify failed %d", ret);
 #endif
         mbedtls_pk_free(&pk);
-        return ret;         
+        return ret;
     }
 
     mbedtls_pk_free(&pk);
-    
+
 #ifdef HAVE_CAMP_DEBUG
     applog(LOG_NOTICE, "Signature verified");
 #endif
@@ -4146,11 +4148,11 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
     }
 
     for (p = servinfo; p != NULL; p = p->ai_next) {
-        
+
         struct timeval tv_timeout = {1, 0};
         int selret, retry = 3;
         fd_set fds;
-    
+
         sockd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
         if (sockd == -1) {
 #ifdef HAVE_CAMP_DEBUG
@@ -4179,9 +4181,9 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
             FD_ZERO(&fds);
             FD_SET(sockd, &fds);
             selret = select(sockd + 1, &fds, NULL, NULL, &tv_timeout);
-            
+
         } while ((retry > 0) && (((selret < 0) && interrupted()) || (selret == 0)));
-        
+
         if ((selret > 0) && FD_ISSET(sockd, &fds)) {
 
             rLen = recv(sockd, buf, sizeof(buf), 0);
@@ -4200,7 +4202,7 @@ int camp_ping(const char *url, const char *port, const unsigned char *message, s
 #ifdef HAVE_CAMP_DEBUG
             applog(LOG_ERR, "camp_ping: Sock %d, select failed, %d", sockd, selret);
 #endif
-        }        
+        }
 
         CLOSESOCKET(sockd);
         if (ret == 0) {
@@ -4270,7 +4272,7 @@ void cgevent_init(void)
 {
     json_error_t ev_err;
     json_t *events = NULL;
-    
+
     cgevents = cgmalloc(sizeof(struct cgevents_s));
     if (!cgevents) {
         return;
@@ -4315,7 +4317,7 @@ void _cgevent_add(int prio, const char *message)
     json_t *ev_obj;
     size_t s;
     struct timeval tv = {0, 0};
-    
+
     if (cgevents == NULL)
         return;
     if (message == NULL)
@@ -4332,7 +4334,7 @@ void _cgevent_add(int prio, const char *message)
     json_object_set_new(ev_obj, "time", json_integer(tv.tv_sec));
     json_object_set_new(ev_obj, "elapsed", json_integer((int)total_secs));
     json_object_set_new(ev_obj, "msg", json_string(message));
-    
+
     mutex_lock(&cgevents->lock);
 
     json_array_insert(cgevents->events, 0, ev_obj);
