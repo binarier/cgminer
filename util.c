@@ -1700,6 +1700,23 @@ double tdiff(struct timeval *end, struct timeval *start)
 	return end->tv_sec - start->tv_sec + (end->tv_usec - start->tv_usec) / 1000000.0;
 }
 
+void check_extranonce_option(struct pool *pool, char *url)
+{
+	char extra_op[16] = {0};
+	char *extra_op_loc;
+
+	extra_op_loc = strstr(url, "#");
+	if (extra_op_loc) {
+		strncpy(extra_op, extra_op_loc, sizeof(extra_op) - 1);
+		*extra_op_loc = '\0';
+
+		if (!pool->extranonce_subscribe && !strcmp(extra_op, "#xnsub")) {
+			pool->extranonce_subscribe = true;
+			applog(LOG_DEBUG, "Pool %d extranonce subscribe enabled.", pool->pool_no);
+		}
+	}
+}
+
 bool extract_sockaddr(char *url, char **sockaddr_url, char **sockaddr_port)
 {
 	char *url_begin, *url_end, *ipv6_begin, *ipv6_end, *port_start = NULL;
@@ -2328,6 +2345,8 @@ static bool parse_notify(struct pool *pool, json_t *val)
 	snprintf(pool->nbit, 9, "%s", nbit);
 	snprintf(pool->ntime, 9, "%s", ntime);
 	if (pool->next_diff > 0) {
+		if (pool->next_diff > pool->sdiff)
+			pool->swork.clean = true;
 		pool->sdiff = pool->next_diff;
 		pool->next_diff = pool->diff_after;
 		pool->diff_after = 0;
@@ -2446,8 +2465,15 @@ static bool parse_diff(struct pool *pool, json_t *val)
 	/* We can only change one diff per notify so assume diffs are being
 	 * stacked for successive notifies. */
 	cg_wlock(&pool->data_lock);
-	if (pool->next_diff)
-		pool->diff_after = diff;
+	if (pool->next_diff) {
+		if (diff > pool->next_diff) {
+			pool->next_diff = diff;
+			pool->diff_after = 0;
+		}
+		else {
+			pool->diff_after = diff;
+		}
+	}
 	else
 		pool->next_diff = diff;
 	old_diff = pool->sdiff;
@@ -2611,6 +2637,47 @@ out:
 	return ret;
 }
 
+static bool parse_extranonce(struct pool *pool, json_t *val)
+{
+	int n2size;
+	char *nonce1;
+
+	if (!json_is_array(val)) {
+		return false;
+	}
+
+	nonce1 = json_array_string(val, 0);
+	if (!valid_hex(nonce1)) {
+		applog(LOG_INFO, "Failed to get valid nonce1 in parse_extranonce");
+		return false;
+	}
+
+	n2size = json_integer_value(json_array_get(val, 1));
+	if ((n2size < 2) || (n2size > 16)) {
+		applog(LOG_INFO, "Failed to get valid n2size in parse_extranonce");
+		free(nonce1);
+		return false;
+	}
+
+	cg_wlock(&pool->data_lock);
+	if (pool->nonce1 != NULL)
+		free(pool->nonce1);
+	pool->nonce1 = nonce1;
+	pool->n1_len = strlen(nonce1) / 2;
+	if (pool->nonce1bin != NULL)
+		free(pool->nonce1bin);
+	pool->nonce1bin = cgcalloc(pool->n1_len, 1);
+	hex2bin(pool->nonce1bin, pool->nonce1, pool->n1_len);
+	pool->n2size = n2size;
+
+	applog(LOG_NOTICE, "Pool %d confirmed mining.extranonce.subscribe with extranonce1 %s extran2size %d",
+		pool->pool_no, pool->nonce1, pool->n2size);
+
+	cg_wunlock(&pool->data_lock);
+
+	return true;
+}
+
 bool parse_method(struct pool *pool, char *s)
 {
 	json_t *val = NULL, *method, *err_val, *params;
@@ -2688,6 +2755,12 @@ bool parse_method(struct pool *pool, char *s)
 		ret = parse_vmask(pool, params);
 		goto out_decref;
 	}
+
+	if (!strncasecmp(buf, "mining.set_extranonce", 21)) {
+		ret = parse_extranonce(pool, params);
+		goto out_decref;
+	}
+
 	applog(LOG_INFO, "Unknown JSON-RPC from pool %d: %s", pool->pool_no, s);
 out_decref:
 	json_decref(val);
@@ -2749,6 +2822,63 @@ bool auth_stratum(struct pool *pool)
 			swork_id++, opt_suggest_diff);
 		stratum_send(pool, s, strlen(s));
 	}
+out:
+	json_decref(val);
+	return ret;
+}
+
+bool extranonce_subscribe_stratum(struct pool *pool)
+{
+	char s[RBUFSIZE];
+	char *sret = NULL;
+	json_t *val = NULL, *res_val, *err_val;
+	json_error_t err;
+	bool ret = false;
+
+	if (!pool->extranonce_subscribe)
+		return ret;
+
+	sprintf(s, "{\"id\": %d, \"method\": \"mining.extranonce.subscribe\", \"params\": []}", swork_id++);
+
+	applog(LOG_INFO, "Send extranonce.subscribe for stratum pool %d", pool->pool_no);
+
+	if (!stratum_send(pool, s, strlen(s)))
+		return ret;
+
+	/* Parse all data in the queue and anything left should be auth */
+	while (42) {
+		sret = recv_line(pool);
+		if (!sret)
+			return ret;
+		if (parse_method(pool, sret))
+			free(sret);
+		else
+			break;
+	}
+
+	val = JSON_LOADS(sret, &err);
+	free(sret);
+
+	res_val = json_object_get(val, "result");
+	err_val = json_object_get(val, "error");
+
+	if (!res_val || json_is_false(res_val) || (err_val && !json_is_null(err_val))) {
+		char *ss;
+
+		if (err_val)
+			ss = json_dumps(err_val, JSON_INDENT(3));
+		else
+			ss = strdup("(unknown reason)");
+
+		applog(LOG_NOTICE, "pool %d JSON stratum extranonce subscribe failed: %s", pool->pool_no, ss);
+		free(ss);
+
+		goto out;
+	}
+
+	ret = true;
+	applog(LOG_INFO, "Stratum extranonce subscribe success for pool %d", pool->pool_no);
+
 out:
 	json_decref(val);
 	return ret;
@@ -3342,6 +3472,7 @@ bool restart_stratum(struct pool *pool)
 		goto out;
 	if (!auth_stratum(pool))
 		goto out;
+	extranonce_subscribe_stratum(pool);
 	ret = true;
 out:
 	if (!ret)

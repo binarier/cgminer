@@ -1396,6 +1396,7 @@ struct pool {
 #ifdef HAVE_CAMP
     bool hidden;
 #endif /* HAVE_CAMP */
+	bool extranonce_subscribe;
 };
 
 #define GETWORK_MODE_TESTPOOL 'T'
