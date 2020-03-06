@@ -3444,12 +3444,15 @@ out:
 			cg_wlock(&pool->data_lock);
 			free(pool->sessionid);
 			free(pool->nonce1);
+			free(pool->nonce1bin);
 			pool->sessionid = pool->nonce1 = NULL;
+			pool->nonce1bin = NULL;
 			cg_wunlock(&pool->data_lock);
 
-			applog(LOG_DEBUG, "Failed to resume stratum, trying afresh");
+			applog(LOG_NOTICE, "Failed to resume stratum, trying afresh");
 			noresume = true;
 			json_decref(val);
+			free(sret);
 			goto resend;
 		}
 		applog(LOG_DEBUG, "Initiate stratum failed");
