@@ -3452,7 +3452,9 @@ out:
 			applog(LOG_NOTICE, "Failed to resume stratum, trying afresh");
 			noresume = true;
 			json_decref(val);
+			val = NULL;
 			free(sret);
+			sret = NULL;
 			goto resend;
 		}
 		applog(LOG_DEBUG, "Initiate stratum failed");
