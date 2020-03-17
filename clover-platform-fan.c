@@ -7,7 +7,6 @@
 
 int opt_clover_fan_control_interval_ms = 200;
 int opt_clover_fan_speed_sample_interval_ms = 500;
-int opt_clover_fan_error_max_ms = 3000;
 int opt_clover_fan_min = 0;
 
 bool clover_hard_pwm_init(int pwmchip, int pwmid)
@@ -106,21 +105,6 @@ static bool clover_fan_speed_get(char *filepath, uint64_t *fan_speed, int fan_co
 	return true;
 }
 
-bool fan_speed_is_low(clover_fan_control_t *fan)
-{
-	int i;
-
-	for (i = 0; i < fan->fan_count; i++)
-	{
-		if (fan->fan_speed[i] < opt_clover_fan_speed_threshold)
-		{
-			return true;
-		}
-	}
-
-	return false;
-}
-
 bool clover_fan_percent(clover_fan_control_t *fan, float percent)
 {
 	float p = percent;
@@ -154,8 +138,7 @@ static void *fan_speed_sample_thd(void *argv)
 		for (int i = 0; i < fan->fan_count; i++)
 			fan->fan_speed[i] = (int)((p1[i] - p0[i]) * (1000.0 / opt_clover_fan_speed_sample_interval_ms) * 60 / (fan->magnatic_poles / 2));
 
-		if (fan_speed_is_low(fan))
-		{
+		if (clover_fan_speed_is_low(fan)) {
 			urgent = 1;
 		}
 
@@ -206,11 +189,8 @@ static void *clover_fan_control(void *argv)
     clover_fan_control_t *fan = argv;
     unsigned int c = 0;
     uint64_t t = 0;
-	int fan_error_max = opt_clover_fan_error_max_ms;
 
 	RenameThreadF("fan_ctrl_%d.%d", fan->pwm_chip, fan->pwm_id);
-
-	fan_error_max /= fan->pid.SampleTime;
 
 	while (!fan->exit)
     {
@@ -342,3 +322,14 @@ bool clover_fan_shutdown(clover_fan_control_t *fan)
 		pthread_join(fan->control_thread, NULL);
 	return true;
 }
+
+void clover_fan_disable_chains(clover_fan_control_t *fan)
+{
+	for (clover_chain_t **p = fan->chains; *p; p++) {
+		clover_chain_t *chain = *p;
+
+		if (chain->enabled)
+			chain->enabled = false;
+	}
+}
+

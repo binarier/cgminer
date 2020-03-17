@@ -1869,6 +1869,15 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITHOUT_ARG("--clover-debug",
 				opt_set_bool, &opt_clover_debug,
 				opt_hidden),
+		OPT_WITH_ARG("--clover-chip-temp-max",
+					opt_set_intval, opt_show_intval, &opt_clover_chip_temp_max,
+					/*"Set max chip temperature"*/ opt_hidden),
+		OPT_WITH_ARG("--clover-board-temp-min",
+					opt_set_intval, opt_show_intval, &opt_clover_board_temp_min,
+					/*"Set min board temperature"*/ opt_hidden),
+		OPT_WITH_ARG("--clover-board-temp-max",
+					opt_set_intval, opt_show_intval, &opt_clover_board_temp_max,
+					/* "Set max board temperature" */ opt_hidden),
 #endif
 #ifdef USE_C12
 		OPT_WITH_ARG("--clover-chip-class",

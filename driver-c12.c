@@ -884,14 +884,14 @@ static void *status_report(void *argv)
 				fprintf(fp, "\n");
 			}
 
-			fprintf(fp, "Hashpower:%.0f MHz\tWU:%.2f\tSPI Errors:%.2f\tyield:%.2lf%%\t%.3f V\t%.0f W\tTemp %.2f C\n",
+			fprintf(fp, "Hashpower:%.0f MHz\tWU:%.2f\tSPI Errors:%.2f\tyield:%.2lf%%\t%.3f V\t%.0f W\tTemp %.2f C, %.2f C\n",
 					sum_hashpower / 1000000.0,
 					sum_hashpower / 0xffffffffu / opt_clover_device_diff * 60,
 					chain->spi_errors,
 					chain->tuning_diff1_yield * 100 ,
 					g_voltage_control.output_voltage_mv / 1000.0,
 					g_voltage_control.output_voltage_mv / 1000.0 * g_voltage_control.power_current,
-					chain->avg_temp
+					chain->avg_temp, chain->board_temp
 					);
 			fprintf(fp, "\n");
 
@@ -943,12 +943,21 @@ static void *global_monitor(void *v)
 			{
 				fan_error++;
 
-				if (fan_error > 3000)	//TODO clarify
+				if (fan_error > 1)
 				{
+					int retry = 4;
 					applog(LOG_ERR, "fan failure, exiting");
 		            cgevent_add(LOG_ERR, "shutdown due to fan-%d.%d error", fan->pwm_chip, fan->pwm_id);
-					clover_fan_shutdown(fan);
 					light_error_led();
+					clover_fan_disable_chains(fan);
+					while (clover_voltage_running(&g_voltage_control)) {
+						cgsleep_ms(600);
+						if (--retry <= 0)
+							break;
+					}
+					if ((retry <= 0) && !fan->exit) {
+						clover_fan_shutdown(fan);
+					}
 					kill_work();
 
 					break;
@@ -956,7 +965,21 @@ static void *global_monitor(void *v)
 			}
 			else
 			{
-				fan_error = false;
+				fan_error = 0;
+			}
+		}
+		for (clover_chain_t *chain = c12_chains; chain->name; chain++) {
+			if (!chain->enabled)
+				continue;
+
+			if (!clover_read_board_temp(chain, &chain->board_temp))
+				continue;
+
+			if ((opt_clover_board_temp_max > 0) && (chain->board_temp > opt_clover_board_temp_max)) {
+				applog(LOG_ERR, "board %s overheating, temp %.1f, disabling", chain->name, chain->board_temp);
+				cgevent_add(LOG_ERR, "Board %s overheated and disabled, temp %.1f", chain->name, chain->board_temp);
+				chain->enabled = false;
+				light_error_led();
 			}
 		}
 		cgsleep_ms(500);
@@ -1240,7 +1263,7 @@ static void c12_detect(bool hotplug)
 	if (!clover_setup_chains(c12_chains))
 		goto fatal;
 
-	if (!clover_wait_for_cooling(c12_chains, 35))
+	if (!clover_wait_for_cooling(c12_chains, opt_clover_board_temp_min))
 		goto fatal;
 
 	// start initializing, disable chain on error
@@ -1457,7 +1480,7 @@ static int64_t c12_scanwork(struct thr_info *thr)
 	static uint8_t subid_table[] = {0, 2, 4, 8};
 	static bool f = false;
 	int64_t hashes = 0;
-	applog(LOG_INFO, "Clover10 %s running scanwork", chain->name);
+	applog(LOG_INFO, "Clover12 %s running scanwork", chain->name);
 
 	uint8_t i;
 
@@ -1598,6 +1621,14 @@ static int64_t c12_scanwork(struct thr_info *thr)
 	chain->avg_temp = sum_temp / chain->chip_count;
 	chain->min_temp = min_temp;
 	chain->max_temp = max_temp;
+
+	if ((opt_clover_chip_temp_max > 0) && (chain->avg_temp > opt_clover_chip_temp_max)) {
+		applog(LOG_ERR, "chain %s overheating, temp %.1f, disabling", chain->name, chain->avg_temp);
+		cgevent_add(LOG_ERR, "Chain %s overheated and disabled, temp %.1f", chain->name, chain->avg_temp);
+		chain->enabled = false;
+		light_error_led();
+		return -1;
+	}
 
 	if (hashes)
 		shot_running_led = true;
