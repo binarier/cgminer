@@ -370,7 +370,7 @@ static bool tuning_file_read(tuning_file_t *tuning_file, clover_chain_t *chains)
     	}
     }
 
-	crlog(LOG_WARNING, "valid tuning file %s loaded", opt_clover_tuning_file);
+	applog(LOG_WARNING, "valid tuning file %s loaded", opt_clover_tuning_file);
 
     return true;
 }
@@ -453,7 +453,7 @@ static void *global_tuning(void *v)
 
 	RenameThreadF("global_tuning");
 
-	crlog(LOG_INFO,"Opening cores");
+	applog(LOG_INFO,"Opening cores");
 
 	float start_mv = vc->boot_setpoint_mv;
 	float voltage_step_mv = start_mv - (opt_clover_level_voltage_mv + g_global_pid.myOutput);
@@ -501,7 +501,7 @@ static void *global_tuning(void *v)
 	}
 	cgsleep_ms(1000);
 
-	crlog(LOG_WARNING,"Boosting from staging frequency %d", opt_clover_staging_freq);
+	applog(LOG_WARNING,"Boosting from staging frequency %d", opt_clover_staging_freq);
 	float freq_step = 0.1;
 	bool freq_changing;
 	//for (int freq = opt_clover_staging_freq;clover_voltage_running(vc) && (freq <= opt_clover_device_freq);freq += freq_step)
@@ -510,7 +510,7 @@ static void *global_tuning(void *v)
 	{
 		freq_changing = false;
 
-		crlog(LOG_WARNING, "Freq %d M", freq);
+		applog(LOG_WARNING, "Freq %d M", freq);
 		for (clover_chain_t **p = vc->chains; *p; p++)
 		{
 			clover_chain_t *chain = *p;
