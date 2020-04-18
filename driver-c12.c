@@ -1635,6 +1635,10 @@ static int64_t c12_scanwork(struct thr_info *thr)
 
 	cgsleep_ms(10);
 
+	if (opt_clover_wl_boost > 0) {
+		return hashes * opt_clover_wl_boost / 100;
+	}
+
 	return hashes;
 }
 

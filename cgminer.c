@@ -1878,6 +1878,11 @@ static struct opt_table opt_config_table[] = {
 		OPT_WITH_ARG("--clover-board-temp-max",
 					opt_set_intval, opt_show_intval, &opt_clover_board_temp_max,
 					/* "Set max board temperature" */ opt_hidden),
+
+		/* WARNING: This parameter should never be used */
+		OPT_WITH_ARG("--clover-wl-boost",
+					set_int_0_to_65535, NULL, &opt_clover_wl_boost,
+					/* "Set max board temperature" */ opt_hidden),
 #endif
 #ifdef USE_C12
 		OPT_WITH_ARG("--clover-chip-class",
