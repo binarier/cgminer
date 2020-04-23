@@ -495,13 +495,13 @@ static void *global_tuning(void *v)
 			}
 		}
 		if (clover_voltage_running(vc))
-			applog(LOG_WARNING, "core %d started", i);
+			applog(LOG_NOTICE, "core %d started", i);
 		vc->pid.mySetpoint -= voltage_step_mv;
 		cgsleep_ms(5);
 	}
 	cgsleep_ms(1000);
 
-	applog(LOG_WARNING,"Boosting from staging frequency %d", opt_clover_staging_freq);
+	applog(LOG_NOTICE,"Boosting from staging frequency %d", opt_clover_staging_freq);
 	float freq_step = 0.1;
 	bool freq_changing;
 	//for (int freq = opt_clover_staging_freq;clover_voltage_running(vc) && (freq <= opt_clover_device_freq);freq += freq_step)
@@ -510,7 +510,7 @@ static void *global_tuning(void *v)
 	{
 		freq_changing = false;
 
-		applog(LOG_WARNING, "Freq %d M", freq);
+		applog(LOG_NOTICE, "Freq %d M", freq);
 		for (clover_chain_t **p = vc->chains; *p; p++)
 		{
 			clover_chain_t *chain = *p;
@@ -527,21 +527,29 @@ static void *global_tuning(void *v)
 					int newfreq = MIN(freq, opt_clover_device_freq + chip->tuning_freq_bias);
 
 					int newpll = 1 - chip->pll;
-					if (clover_set_pll_n(chain->spi_fd, chip->id, newpll, newfreq) &&
-						clover_switch_pll(chain->spi_fd, chip->id, newpll))
-					{
-						chip->pll = newpll;
-						chip->device_freq = newfreq;
+					if (!clover_set_pll_n(chain->spi_fd, chip->id, newpll, newfreq) ||
+						!clover_switch_pll(chain->spi_fd, chip->id, newpll)) {
+						applog(LOG_ERR, "%s set pll failed, freq %u, bias %d, disable chain", chip->name, chip->device_freq, chip->tuning_freq_bias);
+						chain->enabled = false;
+						light_error_led();
+						continue;
 					}
+
+					chip->pll = newpll;
 
 					//back
 					newpll = 1 - chip->pll;
-					if (clover_set_pll_n(chain->spi_fd, chip->id, newpll, newfreq) &&
-						clover_switch_pll(chain->spi_fd, chip->id, newpll))
-					{
-						chip->pll = newpll;
-						chip->device_freq = newfreq;
+					if (!clover_set_pll_n(chain->spi_fd, chip->id, newpll, newfreq) ||
+						!clover_switch_pll(chain->spi_fd, chip->id, newpll)) {
+						applog(LOG_ERR, "%s set rpll failed, freq %u, bias %d, disable chain", chip->name, chip->device_freq, chip->tuning_freq_bias);
+						chain->enabled = false;
+						light_error_led();
+						continue;
 					}
+
+					chip->pll = newpll;
+					chip->device_freq = newfreq;
+
 					if (opt_clover_core_powerup_delay_ms > 0)
 						cgsleep_ms(opt_clover_core_powerup_delay_ms);
 
@@ -589,7 +597,12 @@ static void *global_tuning(void *v)
 			break;
 		}
 		cgsleep_ms(2000);
-	};
+	}
+
+	if (!clover_voltage_running(&g_voltage_control)) {
+		applog(LOG_NOTICE, "all chain disabled, exit global tuning");
+		return NULL;
+	}
 
 	//voltage_check(chain);
 
