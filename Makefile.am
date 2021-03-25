@@ -179,6 +179,10 @@ cgminer_SOURCES += driver-fpga.c
 cgminer_CPPFLAGS += -DCLOVER_C10V35R4
 endif
 
+if HAS_CLOVER_RUST
+cgminer_SOURCES += driver-clover-rust.c
+endif
+
 if HAS_COINTERRA
 cgminer_SOURCES += driver-cointerra.c driver-cointerra.h
 endif

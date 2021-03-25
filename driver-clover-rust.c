@@ -1,0 +1,276 @@
+#include <fcntl.h>
+#include <linux/spi/spidev.h>
+#include <netinet/in.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <syslog.h>
+#include <unistd.h>
+#include <semaphore.h>
+#include <math.h>
+#include <dirent.h>
+#include <curl/curl.h>
+
+#include "config.h"
+
+#include "logging.h"
+#include "miner.h"
+#include "spi-context.h"
+#include "util.h"
+#include "sha2.h"
+
+//struct device_drv rust_drv;
+
+typedef struct {
+	CURL *curl;
+	bool flush;
+} rustdrv_t;
+
+static void _log(int prio, const char *fmt, ...) {
+	if (opt_debug || prio != LOG_DEBUG) {
+		if (use_syslog || opt_log_output || prio <= opt_log_level) {
+			char tmp42[LOGBUFSIZ];
+			va_list args;
+			va_start(args, fmt);
+			vsnprintf(tmp42, sizeof(tmp42), fmt, args);
+			va_end(args);
+			_applog(prio, tmp42, false);
+		}
+	}
+}
+
+static json_t *call_server(CURL *curl, const char *method, const char *params) {
+	char buf[1024 * 10];
+	sprintf(buf, "{\"jsonrpc\": \"2.0\", \"id\": 0, \"method\": \"%s\", \"params\": %s}\n", method, params);
+	json_t *json = json_rpc_call2(curl, "http://192.168.3.68:3030", buf);
+
+	return json;
+}
+
+static void rust_detect(bool hotplug)
+{
+	if (hotplug)
+		return;
+
+	cgsleep_ms(100);
+
+	static char device_name[200] = "unknown";
+	CURL *curl = curl_easy_init();
+
+	json_t *json = call_server(curl, "devie_info", "[]");
+	if (!json) {
+		applog(LOG_ERR, "get info failed");
+		return;
+	}
+	json_t *result = json_object_get(json, "result");
+	json_t *name = json_object_get(result, "name");
+	strncpy(device_name, json_string_value(name), sizeof(device_name));
+	applog(LOG_WARNING, "result:%s", json_string_value(name));
+	json_decref(json);
+
+	rustdrv_t *rust = calloc(sizeof(rustdrv_t), 1);
+	rust->curl = curl;
+
+	//create cgpu for the chip
+	struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
+	cgpu->drv = &rust_drv;
+	cgpu->name = device_name;
+	cgpu->threads = 1;
+	cgpu->device_data = rust;
+	add_cgpu(cgpu);
+
+	return;
+}
+
+static int64_t rust_scanwork(struct thr_info *thr)
+{
+
+	static uint8_t subid_table[] = {0, 2, 4, 8};
+	struct cgpu_info *cgpu = thr->cgpu;
+	rustdrv_t *rust = cgpu->device_data;
+
+	if (cgpu->shutdown)
+		return 0;
+
+	cgsleep_ms(2000);
+
+	json_t *json = call_server(rust->curl, "update_status", "[]");
+	if (!json) {
+		applog(LOG_ERR, "update status failed");
+		cgsleep_ms(100);
+		return 0;
+	}
+	json_decref(json);
+
+
+	json = call_server(rust->curl, "fetch_result", "[]");
+	if (!json) {
+		applog(LOG_ERR, "fetch result failed");
+		return 0;
+	}
+
+	int64_t hashes = 0;
+	json_t *results = json_object_get(json, "result");
+	for (int i=0;i<json_array_size(results);i++) {
+		json_t *item = json_array_get(results, i);
+		uint32_t work_id = json_integer_value(json_object_get(item, "work_id"));
+		uint32_t sub_id = json_integer_value(json_object_get(item, "sub_id"));
+		uint32_t nonce = json_integer_value(json_object_get(item, "nonce"));
+		uint32_t ntime = json_integer_value(json_object_get(item, "ntime"));
+
+		struct work *work = find_queued_work_byid(cgpu, work_id);
+		if (!work) {
+			applog(LOG_WARNING, "workid %d not found", work_id);
+			continue;
+		}
+		work->micro_job_id = subid_table[sub_id];
+		memcpy(work->data, &(work->pool->vmask_001[work->micro_job_id]), 4);
+		set_work_ntime(work, ntime);
+		if (!test_nonce_diff(work, nonce, work->device_diff))	//TODO diff
+		{
+			uint64_t *hash64 = (uint64_t *)(work->hash + 24);
+			applog(LOG_WARNING, "low diff nonce received, got hash (64-bit MSB): [%"PRIX64"], %02x-%02x-%08x-%08x",
+					le64toh(*hash64),
+					work_id,
+					sub_id,
+					nonce,
+					ntime);
+			// clover_dump_work(work);
+		}
+		else if (!submit_nonce(thr, work, nonce))
+		{
+			applog(LOG_WARNING, "invalid nonce , %02x-%02x-%08x-%08x",
+				work_id,
+				sub_id,
+				nonce,
+				ntime);
+		}
+		else
+		{
+			applog(LOG_WARNING, "Submitted result [%02x-%02x-%08x-%08x] of diff %d", work_id, sub_id, nonce, ntime, (int)share_diff(work));
+			hashes += ((int64_t)work->device_diff) << 32;
+		}
+	}
+	json_decref(json);
+
+	age_queued_work(cgpu, 300.0);
+	return hashes;
+}
+
+static void fpga_get_statline_before(char *buf, size_t len, struct cgpu_info *cgpu)
+{
+	// clover_chain_t *chain = cgpu->device_data;
+
+	// tailsprintf(buf, len, "%s %d D%d T%d R%d",
+	// 	chain->name,
+	// 	chain->chip_count,
+	// 	opt_clover_device_diff,
+	// 	chain->chips->txfifo,
+	// 	chain->chips->rxfifo
+	// 	);
+}
+
+static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
+{
+    struct api_data *root = NULL;
+    // clover_chain_t *chain = (clover_chain_t *)cgpu->device_data;
+    // char *enabled;
+	// char buffer[16];
+
+    // if (chain->enabled)
+    //     enabled = "Y";
+    // else
+    //     enabled = "N";
+    // root = api_add_string(root, "Chain Enabled", true, true);
+
+    // root = api_add_string(root, "Chain Enabled", enabled, true);
+    // root = api_add_int(root, "Chip Count", &chain->chip_count, false);
+    // root = api_add_int(root, "Device Diff", &opt_clover_device_diff, false);
+    // root = api_add_int(root, "Device Freq", &opt_clover_device_freq, false);
+    // root = api_add_temp(root, "Temp Avg", &chain->avg_temp, false);
+    // root = api_add_volts(root, "Voltage Avg", &chain->avg_voltage_mv, false);
+
+    return root;
+}
+
+static bool queue_full(struct cgpu_info *cgpu) {
+	rustdrv_t *rust = cgpu->device_data;
+
+	json_t *json = call_server(rust->curl, "queue_available", "[]");
+	if (!json) {
+		applog(LOG_ERR, "fetch result failed");
+		cgsleep_ms(5000);
+		return true;
+	}
+	uint32_t avail = json_integer_value(json_object_get(json, "result"));
+	json_decref(json);
+
+	if (avail > 0) {
+		for (int i=0;i<avail;i++) {
+			struct work *work = get_queued(cgpu);
+
+			if (!work)
+				return false;	//try later
+
+			char buf[4096];
+			// send_work(&self, work_id: u32, midstate_hex: Vec<String>, data_hex: String, flush: bool,
+			char *m[4];
+			
+			for (int j=0;j<ARRAY_SIZE(m);j++) {
+				m[j] = bin2hex(work->midstates[j], 32);
+			}
+			char *data = bin2hex(work->data, sizeof(work->data));
+			sprintf(buf, "[ %d, [\"%s\", \"%s\", \"%s\", \"%s\"], \"%s\", %s]",
+				work->id, 
+				m[0],
+				m[1],
+				m[2],
+				m[3],
+				data,
+				rust->flush ? "true" : "false"
+			);
+			for (int j=0;j<ARRAY_SIZE(m);j++) {
+				free(m[j]);
+			}
+			free(data);
+
+			json_t *json = call_server(rust->curl, "send_work", buf);
+			if (!json) {
+				applog(LOG_ERR, "send work failed");
+				cgsleep_ms(1000);
+				return false;
+			}
+			json_decref(json);
+			cgtime(&(work->tv_work_start));
+
+			rust->flush = false;
+		}
+	}
+
+	return true;
+}
+
+static void flush_work(struct cgpu_info *cgpu)
+{
+	rustdrv_t *rust = cgpu->device_data;
+	rust->flush = true;
+}
+
+struct device_drv rust_drv = {
+	.drv_id = DRIVER_rust,
+	.dname = "RUST",
+	.name = "RUST",
+	.drv_detect = rust_detect,
+	.hash_work = hash_queued_work,
+	.scanwork = rust_scanwork,
+	.queue_full = queue_full,
+	.flush_work = flush_work,
+	.get_statline_before = fpga_get_statline_before,
+	.min_diff = 1,
+	// .zero_stats = clover_zero_stats,
+    .get_api_stats = clover_api_stats,
+};

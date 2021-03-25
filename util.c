@@ -574,6 +574,151 @@ c_out:
 	return val;
 }
 
+json_t *json_rpc_call2(CURL *curl, const char *url,const char *rpc_req)
+{
+	long timeout = 1;
+	struct data_buffer all_data = {NULL, 0};
+	// struct header_info hi = {NULL, 0, NULL, NULL, false, false, false};
+	char len_hdr[64], user_agent_hdr[128];
+	char curl_err_str[CURL_ERROR_SIZE];
+	struct curl_slist *headers = NULL;
+	struct upload_buffer upload_data;
+	json_t *val, *err_val, *res_val;
+	bool probing = false;
+	double byte_count;
+	json_error_t err;
+	int rc;
+
+	memset(&err, 0, sizeof(err));
+
+	/* it is assumed that 'curl' is freshly [re]initialized at this pt */
+
+	curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout);
+
+	// curl_easy_setopt(curl, CURLOPT_VERBOSE, 1);
+
+	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1);
+	curl_easy_setopt(curl, CURLOPT_URL, url);
+	curl_easy_setopt(curl, CURLOPT_ENCODING, "");
+	curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1);
+
+	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, all_data_cb);
+	curl_easy_setopt(curl, CURLOPT_WRITEDATA, &all_data);
+	curl_easy_setopt(curl, CURLOPT_READFUNCTION, upload_data_cb);
+	curl_easy_setopt(curl, CURLOPT_READDATA, &upload_data);
+	curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, curl_err_str);
+	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1);
+	// curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, resp_hdr_cb);
+	// curl_easy_setopt(curl, CURLOPT_HEADERDATA, &hi);
+	curl_easy_setopt(curl, CURLOPT_USE_SSL, CURLUSESSL_TRY);
+	curl_easy_setopt(curl, CURLOPT_POST, 1);
+
+	if (opt_protocol)
+		applog(LOG_DEBUG, "JSON protocol request:\n%s", rpc_req);
+	// applog(LOG_WARNING, "JSON protocol request:%s", rpc_req);
+
+	upload_data.buf = rpc_req;
+	upload_data.len = strlen(rpc_req);
+	sprintf(len_hdr, "Content-Length: %lu",
+		(unsigned long) upload_data.len);
+	sprintf(user_agent_hdr, "User-Agent: %s", PACKAGE_STRING);
+
+	headers = curl_slist_append(headers,
+		"Content-type: application/json");
+
+	headers = curl_slist_append(headers, len_hdr);
+	headers = curl_slist_append(headers, user_agent_hdr);
+	headers = curl_slist_append(headers, "Expect:"); /* disable Expect hdr*/
+
+	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+
+	rc = curl_easy_perform(curl);
+	if (rc) {
+		applog(LOG_INFO, "HTTP request failed: %s", curl_err_str);
+		goto err_out;
+	}
+
+	if (!all_data.buf) {
+		applog(LOG_DEBUG, "Empty data received in json_rpc_call.");
+		goto err_out;
+	}
+
+	// if (hi.lp_path) {
+	// 	free(hi.lp_path);
+	// 	hi.lp_path = NULL;
+	// }
+	// if (hi.stratum_url) {
+	// 	free(hi.stratum_url);
+	// 	hi.stratum_url = NULL;
+	// }
+
+	// *rolltime = hi.rolltime;
+	// pool->cgminer_pool_stats.rolltime = hi.rolltime;
+	// pool->cgminer_pool_stats.hadrolltime = hi.hadrolltime;
+	// pool->cgminer_pool_stats.canroll = hi.canroll;
+	// pool->cgminer_pool_stats.hadexpire = hi.hadexpire;
+
+	val = JSON_LOADS(all_data.buf, &err);
+	if (!val) {
+		applog(LOG_INFO, "JSON decode failed(%d): %s", err.line, err.text);
+
+		if (opt_protocol)
+			applog(LOG_DEBUG, "JSON protocol response:\n%s", (char *)(all_data.buf));
+
+		goto err_out;
+	}
+
+	if (opt_protocol) {
+		char *s = json_dumps(val, JSON_INDENT(3));
+
+		applog(LOG_DEBUG, "JSON protocol response:\n%s", s);
+		free(s);
+	}
+	// applog(LOG_WARNING, "JSON protocol response:%s", (char *)(all_data.buf));
+
+	/* JSON-RPC valid response returns a non-null 'result',
+	 * and a null 'error'.
+	 */
+	res_val = json_object_get(val, "result");
+	err_val = json_object_get(val, "error");
+
+	if (!res_val ||(err_val && !json_is_null(err_val))) {
+		char *s;
+
+		if (err_val)
+			s = json_dumps(err_val, JSON_INDENT(3));
+		else
+			s = strdup("(unknown reason)");
+
+		applog(LOG_INFO, "JSON-RPC call failed: %s", s);
+
+		free(s);
+
+		goto err_out;
+	}
+
+	// if (hi.reason) {
+	// 	json_object_set_new(val, "reject-reason", json_string(hi.reason));
+	// 	free(hi.reason);
+	// 	hi.reason = NULL;
+	// }
+	successful_connect = true;
+	databuf_free(&all_data);
+	curl_slist_free_all(headers);
+	curl_easy_reset(curl);
+	return val;
+
+err_out:
+	databuf_free(&all_data);
+	curl_slist_free_all(headers);
+	curl_easy_reset(curl);
+	if (!successful_connect)
+		applog(LOG_DEBUG, "Failed to connect in json_rpc_call");
+	curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1);
+	return NULL;
+}
+
+
 json_t *json_rpc_call(CURL *curl, const char *url,
 		      const char *userpass, const char *rpc_req,
 		      bool probe, bool longpoll, int *rolltime,

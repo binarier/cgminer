@@ -260,6 +260,7 @@ static inline int fsync (int fd)
 	DRIVER_ADD_COMMAND(c12) \
 	DRIVER_ADD_COMMAND(slt2008) \
 	DRIVER_ADD_COMMAND(fpga) \
+	DRIVER_ADD_COMMAND(rust) \
 	DRIVER_ADD_COMMAND(cointerra) \
 	DRIVER_ADD_COMMAND(dragonmintT1) \
 	DRIVER_ADD_COMMAND(hashfast) \
@@ -1123,6 +1124,7 @@ extern json_t *json_web_config(const char *url);
 extern json_t *json_rpc_call(CURL *curl, const char *url, const char *userpass,
 			     const char *rpc_req, bool, bool, int *,
 			     struct pool *pool, bool);
+extern json_t *json_rpc_call2(CURL *curl, const char *url, const char *rpc_req);
 struct pool;
 extern struct pool *opt_btcd;
 #endif
