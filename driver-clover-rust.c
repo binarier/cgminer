@@ -27,7 +27,9 @@
 
 typedef struct {
 	CURL *curl;
-	bool flush;
+	// flush会在不同的线程里使用，有并发问题
+	CURL *flush_curl;
+	pthread_mutex_t flush_mutex;
 } rustdrv_t;
 
 static void _log(int prio, const char *fmt, ...) {
@@ -49,6 +51,20 @@ static json_t *call_server(CURL *curl, const char *method, const char *params) {
 	json_t *json = json_rpc_call2(curl, "http://192.168.3.68:3030", buf);
 
 	return json;
+}
+
+static void flush_work(struct cgpu_info *cgpu)
+{
+	rustdrv_t *rust = cgpu->device_data;
+
+	pthread_mutex_lock(&rust->flush_mutex);
+	json_t *json = call_server(rust->flush_curl, "flush", "[]");
+	pthread_mutex_unlock(&rust->flush_mutex);
+	if (!json) {
+		applog(LOG_ERR, "flush failed");
+		return;
+	}
+	json_decref(json);
 }
 
 static void rust_detect(bool hotplug)
@@ -74,6 +90,8 @@ static void rust_detect(bool hotplug)
 
 	rustdrv_t *rust = calloc(sizeof(rustdrv_t), 1);
 	rust->curl = curl;
+	pthread_mutex_init(&rust->flush_mutex, NULL);
+	rust->flush_curl = curl_easy_init();
 
 	//create cgpu for the chip
 	struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
@@ -86,6 +104,14 @@ static void rust_detect(bool hotplug)
 	return;
 }
 
+static bool fpga_thread_init(struct thr_info *thr)
+{
+	struct cgpu_info *cgpu = thr->cgpu;
+	flush_work(cgpu);
+	return true;
+}
+
+
 static int64_t rust_scanwork(struct thr_info *thr)
 {
 
@@ -96,16 +122,19 @@ static int64_t rust_scanwork(struct thr_info *thr)
 	if (cgpu->shutdown)
 		return 0;
 
-	cgsleep_ms(2000);
-
 	json_t *json = call_server(rust->curl, "update_status", "[]");
 	if (!json) {
 		applog(LOG_ERR, "update status failed");
 		cgsleep_ms(100);
 		return 0;
 	}
+	uint32_t nonces = json_integer_value(json_object_get(json, "result"));
 	json_decref(json);
 
+	if (nonces == 0) {
+		cgsleep_ms(200);
+		return 0;
+	}
 
 	json = call_server(rust->curl, "fetch_result", "[]");
 	if (!json) {
@@ -157,7 +186,7 @@ static int64_t rust_scanwork(struct thr_info *thr)
 	}
 	json_decref(json);
 
-	age_queued_work(cgpu, 300.0);
+	age_queued_work(cgpu, 3600.0);
 	return hashes;
 }
 
@@ -202,8 +231,8 @@ static bool queue_full(struct cgpu_info *cgpu) {
 
 	json_t *json = call_server(rust->curl, "queue_available", "[]");
 	if (!json) {
-		applog(LOG_ERR, "fetch result failed");
-		cgsleep_ms(5000);
+		applog(LOG_ERR, "fetch queue_available failed");
+		cgsleep_ms(3000);
 		return true;
 	}
 	uint32_t avail = json_integer_value(json_object_get(json, "result"));
@@ -224,14 +253,13 @@ static bool queue_full(struct cgpu_info *cgpu) {
 				m[j] = bin2hex(work->midstates[j], 32);
 			}
 			char *data = bin2hex(work->data, sizeof(work->data));
-			sprintf(buf, "[ %d, [\"%s\", \"%s\", \"%s\", \"%s\"], \"%s\", %s]",
+			sprintf(buf, "[ %d, [\"%s\", \"%s\", \"%s\", \"%s\"], \"%s\"]",
 				work->id, 
 				m[0],
 				m[1],
 				m[2],
 				m[3],
-				data,
-				rust->flush ? "true" : "false"
+				data
 			);
 			for (int j=0;j<ARRAY_SIZE(m);j++) {
 				free(m[j]);
@@ -246,18 +274,10 @@ static bool queue_full(struct cgpu_info *cgpu) {
 			}
 			json_decref(json);
 			cgtime(&(work->tv_work_start));
-
-			rust->flush = false;
 		}
 	}
 
 	return true;
-}
-
-static void flush_work(struct cgpu_info *cgpu)
-{
-	rustdrv_t *rust = cgpu->device_data;
-	rust->flush = true;
 }
 
 struct device_drv rust_drv = {
@@ -271,6 +291,7 @@ struct device_drv rust_drv = {
 	.flush_work = flush_work,
 	.get_statline_before = fpga_get_statline_before,
 	.min_diff = 1,
+	.thread_init = fpga_thread_init,
 	// .zero_stats = clover_zero_stats,
     .get_api_stats = clover_api_stats,
 };
