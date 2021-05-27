@@ -48,7 +48,7 @@ static void _log(int prio, const char *fmt, ...) {
 static json_t *call_server(CURL *curl, const char *method, const char *params) {
 	char buf[1024 * 10];
 	sprintf(buf, "{\"jsonrpc\": \"2.0\", \"id\": 0, \"method\": \"%s\", \"params\": %s}\n", method, params);
-	json_t *json = json_rpc_call2(curl, "http://192.168.3.68:3030", buf);
+	json_t *json = json_rpc_call2(curl, "http://192.168.3.158:3030", buf);
 
 	return json;
 }
@@ -77,7 +77,7 @@ static void rust_detect(bool hotplug)
 	static char device_name[200] = "unknown";
 	CURL *curl = curl_easy_init();
 
-	json_t *json = call_server(curl, "devie_info", "[]");
+	json_t *json = call_server(curl, "device_info", "[]");
 	if (!json) {
 		applog(LOG_ERR, "get info failed");
 		return;
@@ -85,7 +85,12 @@ static void rust_detect(bool hotplug)
 	json_t *result = json_object_get(json, "result");
 	json_t *name = json_object_get(result, "name");
 	strncpy(device_name, json_string_value(name), sizeof(device_name));
-	applog(LOG_WARNING, "result:%s", json_string_value(name));
+	int device_diff = json_integer_value(json_object_get(result, "device_diff"));
+	applog(LOG_WARNING, "result:%s / %d", json_string_value(name), 	device_diff);
+
+	rust_drv.max_diff = device_diff;
+	rust_drv.min_diff = device_diff;
+
 	json_decref(json);
 
 	rustdrv_t *rust = calloc(sizeof(rustdrv_t), 1);
@@ -122,23 +127,11 @@ static int64_t rust_scanwork(struct thr_info *thr)
 	if (cgpu->shutdown)
 		return 0;
 
-	json_t *json = call_server(rust->curl, "update_status", "[]");
-	if (!json) {
-		applog(LOG_ERR, "update status failed");
-		cgsleep_ms(100);
-		return 0;
-	}
-	uint32_t nonces = json_integer_value(json_object_get(json, "result"));
-	json_decref(json);
+	cgsleep_ms(1000);
 
-	if (nonces == 0) {
-		cgsleep_ms(200);
-		return 0;
-	}
-
-	json = call_server(rust->curl, "fetch_result", "[]");
+	json_t *json = call_server(rust->curl, "scanwork", "[]");
 	if (!json) {
-		applog(LOG_ERR, "fetch result failed");
+		applog(LOG_ERR, "scanwork result failed");
 		return 0;
 	}
 
@@ -180,7 +173,7 @@ static int64_t rust_scanwork(struct thr_info *thr)
 		}
 		else
 		{
-			applog(LOG_WARNING, "Submitted result [%02x-%02x-%08x-%08x] of diff %d", work_id, sub_id, nonce, ntime, (int)share_diff(work));
+			//applog(LOG_WARNING, "Submitted result [%02x-%02x-%08x-%08x] of diff %d", work_id, sub_id, nonce, ntime, (int)share_diff(work));
 			hashes += ((int64_t)work->device_diff) << 32;
 		}
 	}
@@ -290,7 +283,6 @@ struct device_drv rust_drv = {
 	.queue_full = queue_full,
 	.flush_work = flush_work,
 	.get_statline_before = fpga_get_statline_before,
-	.min_diff = 1,
 	.thread_init = fpga_thread_init,
 	// .zero_stats = clover_zero_stats,
     .get_api_stats = clover_api_stats,
