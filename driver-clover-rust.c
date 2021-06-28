@@ -30,6 +30,7 @@ typedef struct {
 	// flush会在不同的线程里使用，有并发问题
 	CURL *flush_curl;
 	pthread_mutex_t flush_mutex;
+	int avail;
 } rustdrv_t;
 
 static void _log(int prio, const char *fmt, ...) {
@@ -48,7 +49,7 @@ static void _log(int prio, const char *fmt, ...) {
 static json_t *call_server(CURL *curl, const char *method, const char *params) {
 	char buf[1024 * 10];
 	sprintf(buf, "{\"jsonrpc\": \"2.0\", \"id\": 0, \"method\": \"%s\", \"params\": %s}\n", method, params);
-	json_t *json = json_rpc_call2(curl, "http://192.168.3.158:3030", buf);
+	json_t *json = json_rpc_call2(curl, "http://192.168.3.80:3030", buf);
 
 	return json;
 }
@@ -56,6 +57,7 @@ static json_t *call_server(CURL *curl, const char *method, const char *params) {
 static void flush_work(struct cgpu_info *cgpu)
 {
 	rustdrv_t *rust = cgpu->device_data;
+	applog(LOG_WARNING, "flushing server");
 
 	pthread_mutex_lock(&rust->flush_mutex);
 	json_t *json = call_server(rust->flush_curl, "flush", "[]");
@@ -127,7 +129,7 @@ static int64_t rust_scanwork(struct thr_info *thr)
 	if (cgpu->shutdown)
 		return 0;
 
-	cgsleep_ms(1000);
+	cgsleep_ms(10);
 
 	json_t *json = call_server(rust->curl, "scanwork", "[]");
 	if (!json) {
@@ -222,52 +224,57 @@ static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
 static bool queue_full(struct cgpu_info *cgpu) {
 	rustdrv_t *rust = cgpu->device_data;
 
-	json_t *json = call_server(rust->curl, "queue_available", "[]");
-	if (!json) {
-		applog(LOG_ERR, "fetch queue_available failed");
-		cgsleep_ms(3000);
-		return true;
-	}
-	uint32_t avail = json_integer_value(json_object_get(json, "result"));
-	json_decref(json);
-
-	if (avail > 0) {
-		for (int i=0;i<avail;i++) {
-			struct work *work = get_queued(cgpu);
-
-			if (!work)
-				return false;	//try later
-
-			char buf[4096];
-			// send_work(&self, work_id: u32, midstate_hex: Vec<String>, data_hex: String, flush: bool,
-			char *m[4];
-			
-			for (int j=0;j<ARRAY_SIZE(m);j++) {
-				m[j] = bin2hex(work->midstates[j], 32);
-			}
-			char *data = bin2hex(work->data, sizeof(work->data));
-			sprintf(buf, "[ %d, [\"%s\", \"%s\", \"%s\", \"%s\"], \"%s\"]",
-				work->id, 
-				m[0],
-				m[1],
-				m[2],
-				m[3],
-				data
-			);
-			for (int j=0;j<ARRAY_SIZE(m);j++) {
-				free(m[j]);
-			}
-			free(data);
-
-			json_t *json = call_server(rust->curl, "send_work", buf);
-			if (!json) {
-				applog(LOG_ERR, "send work failed");
-				cgsleep_ms(1000);
-				return false;
-			}
-			json_decref(json);
-			cgtime(&(work->tv_work_start));
+	if (rust->avail <= 0) 
+	{
+		json_t *json = call_server(rust->curl, "queue_available", "[]");
+		if (!json) {
+			applog(LOG_ERR, "fetch queue_available failed");
+			cgsleep_ms(3000);
+			return true;
 		}
+		rust->avail = json_integer_value(json_object_get(json, "result"));
+		json_decref(json);
+		applog(LOG_WARNING, "sending work: %d", rust->avail);
+	}
+
+	while (rust->avail > 0) {
+		struct work *work = get_queued(cgpu);
+
+		if (!work)
+			return false;	//try later
+
+		char buf[4096];
+		// send_work(&self, work_id: u32, midstate_hex: Vec<String>, data_hex: String, flush: bool,
+		char *m[4];
+		
+		for (int j=0;j<ARRAY_SIZE(m);j++) {
+			m[j] = bin2hex(work->midstates[j], 32);
+		}
+		char *data = bin2hex(work->data, sizeof(work->data));
+		sprintf(buf, "[ %d, [\"%s\", \"%s\", \"%s\", \"%s\"], \"%s\"]",
+			work->id, 
+			m[0],
+			m[1],
+			m[2],
+			m[3],
+			data
+		);
+		for (int j=0;j<ARRAY_SIZE(m);j++) {
+			free(m[j]);
+		}
+		free(data);
+
+		json_t *json = call_server(rust->curl, "send_work", buf);
+		if (!json) {
+			applog(LOG_ERR, "send work failed");
+			cgsleep_ms(1000);
+			return false;
+		}
+		json_decref(json);
+		cgtime(&(work->tv_work_start));
+		// applog(LOG_ERR, "send work: %d", rust->avail);
+
+		rust->avail--;
 	}
 
 	return true;
