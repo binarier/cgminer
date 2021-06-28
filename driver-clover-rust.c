@@ -179,7 +179,7 @@ static int64_t rust_scanwork(struct thr_info *thr)
 	}
 	json_decref(json);
 
-	age_queued_work(cgpu, 3600.0);
+	age_queued_work(cgpu, 180.0);
 	return hashes;
 }
 
