@@ -26,45 +26,40 @@
 //struct device_drv rust_drv;
 
 typedef struct {
-	CURL *curl;
-	// flush会在不同的线程里使用，有并发问题
-	CURL *flush_curl;
-	pthread_mutex_t flush_mutex;
-	int avail;
-
 	pthread_t send_thread;
 } rustdrv_t;
 
-static void _log(int prio, const char *fmt, ...) {
-	if (opt_debug || prio != LOG_DEBUG) {
-		if (use_syslog || opt_log_output || prio <= opt_log_level) {
-			char tmp42[LOGBUFSIZ];
-			va_list args;
-			va_start(args, fmt);
-			vsnprintf(tmp42, sizeof(tmp42), fmt, args);
-			va_end(args);
-			_applog(prio, tmp42, false);
-		}
-	}
-}
+static json_t *call_server(const char *method, const char *params) {
+	CURL *curl = NULL;
+	json_t *json = NULL;
+	char *buf = NULL;
 
-static json_t *call_server(CURL *curl, const char *method, const char *params) {
-	char buf[1024 * 1024];
+	buf = (char *)malloc(1024 * 1024);
+	if (buf == NULL) {
+		applog(LOG_ERR, "Not enough memory for RPC");
+		return NULL;
+	}
+
+	curl = curl_easy_init();
+	if (curl == NULL) {
+		applog(LOG_ERR, "curl init failed");
+		return NULL;
+	}
 	sprintf(buf, "{\"jsonrpc\": \"2.0\", \"id\": 0, \"method\": \"%s\", \"params\": %s}\n", method, params);
 
-	json_t *json = json_rpc_call2(curl, "http://127.0.0.1:3030", buf);
+	json = json_rpc_call2(curl, "http://127.0.0.1:3030", buf);
+
+	curl_easy_cleanup(curl);
+	free(buf);
 
 	return json;
 }
 
 static void flush_work(struct cgpu_info *cgpu)
 {
-	rustdrv_t *rust = cgpu->device_data;
 	applog(LOG_WARNING, "flushing server");
 
-	pthread_mutex_lock(&rust->flush_mutex);
-	json_t *json = call_server(rust->flush_curl, "flush", "[]");
-	pthread_mutex_unlock(&rust->flush_mutex);
+	json_t *json = call_server("flush", "[]");
 	if (!json) {
 		applog(LOG_ERR, "flush failed");
 		return;
@@ -80,9 +75,8 @@ static void rust_detect(bool hotplug)
 	cgsleep_ms(100);
 
 	static char device_name[200] = "unknown";
-	CURL *curl = curl_easy_init();
 
-	json_t *json = call_server(curl, "device_info", "[]");
+	json_t *json = call_server("device_info", "[]");
 	if (!json) {
 		applog(LOG_ERR, "get info failed");
 		return;
@@ -99,9 +93,6 @@ static void rust_detect(bool hotplug)
 	json_decref(json);
 
 	rustdrv_t *rust = calloc(sizeof(rustdrv_t), 1);
-	rust->curl = curl;
-	pthread_mutex_init(&rust->flush_mutex, NULL);
-	rust->flush_curl = curl_easy_init();
 
 	//create cgpu for the chip
 	struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
@@ -120,14 +111,13 @@ static int64_t rust_scanwork(struct thr_info *thr)
 
 	static uint8_t subid_table[] = {0, 2, 4, 8};
 	struct cgpu_info *cgpu = thr->cgpu;
-	rustdrv_t *rust = cgpu->device_data;
 
 	if (cgpu->shutdown)
 		return 0;
 
 	cgsleep_ms(100);
 
-	json_t *json = call_server(rust->curl, "scanwork", "[]");
+	json_t *json = call_server("scanwork", "[]");
 	if (!json) {
 		applog(LOG_ERR, "scanwork result failed");
 		return 0;
@@ -220,18 +210,20 @@ static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
 }
 
 static void *work_sender(void *arg) {
+	json_t *json = NULL;
 	struct thr_info *thr = arg;
-	rustdrv_t *rust = thr->cgpu->device_data;
-
-	CURL *curl = curl_easy_init();
 	int avail = 0;
 	char *buf = calloc(1, 1<<20);
 
-	json_t *json = call_server(curl, "flush", "[]");
+	json = call_server("flush", "[]");
+	if (json != NULL) {
+		json_decref(json);
+		json = NULL;
+	}
 
 	while (42) {
 		if (avail == 0) {
-			json_t *json = call_server(curl, "queue_available", "[]");
+			json = call_server("queue_available", "[]");
 			if (!json) {
 				applog(LOG_ERR, "fetch queue_available failed");
 				cgsleep_ms(3000);
@@ -239,9 +231,10 @@ static void *work_sender(void *arg) {
 			}
 			avail = json_integer_value(json_object_get(json, "result"));
 			json_decref(json);
+			json = NULL;
 		}
 
-		if (avail == 0) {
+		if (avail <= 0) {
 			cgsleep_ms(500);
 			continue;
 		}
@@ -280,7 +273,7 @@ static void *work_sender(void *arg) {
 		}
 		p += sprintf(p, "]]");
 
-		json_t *json = call_server(curl, "sendwork", buf);
+		json = call_server("sendwork", buf);
 		if (!json) {
 			applog(LOG_ERR, "send work failed");
 			cgsleep_ms(1000);

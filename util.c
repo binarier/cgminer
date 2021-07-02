@@ -574,7 +574,7 @@ c_out:
 	return val;
 }
 
-json_t *json_rpc_call2(CURL *curl, const char *url,const char *rpc_req)
+json_t *json_rpc_call2(CURL *curl, const char *url, const char *rpc_req)
 {
 	long timeout = 1;
 	struct data_buffer all_data = {NULL, 0};
@@ -674,7 +674,7 @@ json_t *json_rpc_call2(CURL *curl, const char *url,const char *rpc_req)
 		applog(LOG_DEBUG, "JSON protocol response:\n%s", s);
 		free(s);
 	}
-	// applog(LOG_WARNING, "JSON protocol response:%s", (char *)(all_data.buf));
+	/* applog(LOG_WARNING, "JSON protocol response:%s", (char *)(all_data.buf)); */
 
 	/* JSON-RPC valid response returns a non-null 'result',
 	 * and a null 'error'.
