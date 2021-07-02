@@ -256,7 +256,7 @@ static void *work_sender(void *arg) {
 			struct work *work = get_work(thr, thr->id);
 			add_queued(thr->cgpu, work);
 			char *m[4];
-		
+
 			cgtime(&(work->tv_work_start));
 
 			for (int j=0;j<ARRAY_SIZE(m);j++) {
@@ -266,7 +266,7 @@ static void *work_sender(void *arg) {
 			if (i > 0)
 				p += sprintf(p, ",");
 			p += sprintf(p, "{ \"work_id\" : %d, \"midstate_hex\" : [\"%s\", \"%s\", \"%s\", \"%s\"], \"data_hex\" : \"%s\"}",
-				work->id, 
+				work->id,
 				m[0],
 				m[1],
 				m[2],
@@ -284,11 +284,10 @@ static void *work_sender(void *arg) {
 		if (!json) {
 			applog(LOG_ERR, "send work failed");
 			cgsleep_ms(1000);
-			return false;
+			continue;
 		}
 		json_decref(json);
 	}
-
 }
 
 static bool rust_thread_init(struct thr_info *thr)
@@ -305,7 +304,7 @@ static bool rust_thread_init(struct thr_info *thr)
 // static bool queue_full(struct cgpu_info *cgpu) {
 // 	rustdrv_t *rust = cgpu->device_data;
 
-// 	if (rust->avail <= 0) 
+// 	if (rust->avail <= 0)
 // 	{
 // 		json_t *json = call_server(rust->curl, "queue_available", "[]");
 // 		if (!json) {
@@ -327,13 +326,13 @@ static bool rust_thread_init(struct thr_info *thr)
 // 		char buf[4096];
 // 		// send_work(&self, work_id: u32, midstate_hex: Vec<String>, data_hex: String, flush: bool,
 // 		char *m[4];
-		
+
 // 		for (int j=0;j<ARRAY_SIZE(m);j++) {
 // 			m[j] = bin2hex(work->midstates[j], 32);
 // 		}
 // 		char *data = bin2hex(work->data, sizeof(work->data));
 // 		sprintf(buf, "[ %d, [\"%s\", \"%s\", \"%s\", \"%s\"], \"%s\"]",
-// 			work->id, 
+// 			work->id,
 // 			m[0],
 // 			m[1],
 // 			m[2],
