@@ -22,44 +22,141 @@
 #include "spi-context.h"
 #include "util.h"
 #include "sha2.h"
+#include "elist.h"
 
 //struct device_drv rust_drv;
 
+#define RPC_BUFFER_MAX_LEN		(1024 * 1024)
+#define RPC_BUFFER_ENDING_LEN	(3)
+
+typedef struct rpc_buffer_list_s {
+	pthread_mutex_t lock;
+	struct list_head head;
+} rpc_buffer_list_t;
+
 typedef struct {
 	pthread_t send_thread;
+	rpc_buffer_list_t buffer_list;
 } rustdrv_t;
 
-static json_t *call_server(const char *method, const char *params) {
-	CURL *curl = NULL;
-	json_t *json = NULL;
-	char *buf = NULL;
+static int rpc_buffer_list_init(rpc_buffer_list_t *list)
+{
+	int i = 0, count = 3;
+	size_t bs = RPC_BUFFER_MAX_LEN;
+	struct list_head *pe = NULL;
+	int ret = 0;
 
-	buf = (char *)malloc(1024 * 1024);
-	if (buf == NULL) {
-		applog(LOG_ERR, "Not enough memory for RPC");
-		return NULL;
+	mutex_init(&list->lock);
+
+	mutex_lock(&list->lock);
+
+	INIT_LIST_HEAD(&list->head);
+
+	for (i = 0; i < count; i ++) {
+		pe = (struct list_head *)malloc(bs);
+		if (pe == NULL) {
+			ret = -1;
+			break;
+		}
+		list_add(pe, &list->head);
 	}
 
+	mutex_unlock(&list->lock);
+
+	return ret;
+}
+
+static inline char *rpc_buffer_alloc(rpc_buffer_list_t *list)
+{
+	struct list_head *pe = NULL;
+
+	mutex_lock(&list->lock);
+
+	if (!list_empty(&list->head)) {
+		pe = list->head.next;
+		list_del(pe);
+	}
+
+	mutex_unlock(&list->lock);
+
+	if (pe == NULL) {
+		applog(LOG_WARNING, "Not enough RPC buffer");
+	}
+
+	return (char *)pe;
+}
+
+static inline void rpc_buffer_free(rpc_buffer_list_t *list, char *buffer)
+{
+	struct list_head *pe = (struct list_head *)buffer;
+
+	mutex_lock(&list->lock);
+
+	list_add(pe, &list->head);
+
+	mutex_unlock(&list->lock);
+}
+
+static inline int rpc_buffer_write_header(char *buf, size_t maxlen, const char *method)
+{
+	return snprintf(buf, maxlen, "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"%s\",\"params\":", method);
+}
+
+static inline int rpc_buffer_write_end(char *buf, size_t maxlen)
+{
+	return snprintf(buf, maxlen, "%s", "}\n");
+}
+
+static json_t *rpc_call_server(const char *buf)
+{
+	CURL *curl = NULL;
+	json_t *json = NULL;
+	
 	curl = curl_easy_init();
 	if (curl == NULL) {
 		applog(LOG_ERR, "curl init failed");
 		return NULL;
 	}
-	sprintf(buf, "{\"jsonrpc\": \"2.0\", \"id\": 0, \"method\": \"%s\", \"params\": %s}\n", method, params);
-
 	json = json_rpc_call2(curl, "http://127.0.0.1:3030", buf);
 
 	curl_easy_cleanup(curl);
-	free(buf);
-
+	
 	return json;
+}
+
+static json_t *rpc_easy_call(const char *method, const char *params)
+{
+	int n;
+	char buf[256];
+	char *p = NULL;
+	size_t remains;
+
+	remains = sizeof(buf);
+
+	p = buf;
+	n = rpc_buffer_write_header(p, remains, method);
+	p += n;
+	remains -= n;
+
+	n = snprintf(p, remains, "%s", params);
+	p += n;
+	remains -= n;
+
+	if (remains < RPC_BUFFER_ENDING_LEN) {
+		applog(LOG_ERR, "RPC params too long");
+		return NULL;
+	}
+
+	rpc_buffer_write_end(p, remains);
+
+	return rpc_call_server(buf);
 }
 
 static void flush_work(struct cgpu_info *cgpu)
 {
 	applog(LOG_WARNING, "flushing server");
 
-	json_t *json = call_server("flush", "[]");
+	json_t *json = rpc_easy_call("flush", "[]");
 	if (!json) {
 		applog(LOG_ERR, "flush failed");
 		return;
@@ -69,30 +166,44 @@ static void flush_work(struct cgpu_info *cgpu)
 
 static void rust_detect(bool hotplug)
 {
+	size_t name_size = 200;
+	char *device_name = NULL;
+
 	if (hotplug)
 		return;
 
 	cgsleep_ms(100);
 
-	static char device_name[200] = "unknown";
+	rustdrv_t *rust = calloc(sizeof(rustdrv_t), 1);
+	if (rust == NULL) {
+		return;
+	}
+	device_name = (char *)calloc(1, name_size);
+	if (device_name == NULL) {
+		return;
+	}
+	sprintf(device_name, "%s", "unknown");
 
-	json_t *json = call_server("device_info", "[]");
+	if (rpc_buffer_list_init(&rust->buffer_list) != 0) {
+		applog(LOG_ERR, "No memory");
+		return;
+	}
+
+	json_t *json = rpc_easy_call("device_info", "[]");
 	if (!json) {
 		applog(LOG_ERR, "get info failed");
 		return;
 	}
 	json_t *result = json_object_get(json, "result");
 	json_t *name = json_object_get(result, "name");
-	strncpy(device_name, json_string_value(name), sizeof(device_name));
+	strncpy(device_name, json_string_value(name), name_size);
 	int device_diff = json_integer_value(json_object_get(result, "device_diff"));
-	applog(LOG_WARNING, "result:%s / %d", json_string_value(name), 	device_diff);
+	applog(LOG_WARNING, "Detected: %s / %d", json_string_value(name), device_diff);
 
 	rust_drv.max_diff = device_diff;
 	rust_drv.min_diff = device_diff;
 
 	json_decref(json);
-
-	rustdrv_t *rust = calloc(sizeof(rustdrv_t), 1);
 
 	//create cgpu for the chip
 	struct cgpu_info *cgpu = calloc(sizeof(struct cgpu_info), 1);
@@ -108,16 +219,15 @@ static void rust_detect(bool hotplug)
 
 static int64_t rust_scanwork(struct thr_info *thr)
 {
-
 	static uint8_t subid_table[] = {0, 2, 4, 8};
 	struct cgpu_info *cgpu = thr->cgpu;
-
+	
 	if (cgpu->shutdown)
 		return 0;
 
 	cgsleep_ms(100);
 
-	json_t *json = call_server("scanwork", "[]");
+	json_t *json = rpc_easy_call("scanwork", "[]");
 	if (!json) {
 		applog(LOG_ERR, "scanwork result failed");
 		return 0;
@@ -212,10 +322,12 @@ static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
 static void *work_sender(void *arg) {
 	json_t *json = NULL;
 	struct thr_info *thr = arg;
+	rustdrv_t *rust = (rustdrv_t *)thr->cgpu->device_data;
 	int avail = 0;
-	char *buf = calloc(1, 1<<20);
+	char *buf = NULL;
+	int remains;
 
-	json = call_server("flush", "[]");
+	json = rpc_easy_call("flush", "[]");
 	if (json != NULL) {
 		json_decref(json);
 		json = NULL;
@@ -223,7 +335,7 @@ static void *work_sender(void *arg) {
 
 	while (42) {
 		if (avail == 0) {
-			json = call_server("queue_available", "[]");
+			json = rpc_easy_call("queue_available", "[]");
 			if (!json) {
 				applog(LOG_ERR, "fetch queue_available failed");
 				cgsleep_ms(3000);
@@ -239,12 +351,20 @@ static void *work_sender(void *arg) {
 			continue;
 		}
 
+		buf = rpc_buffer_alloc(&rust->buffer_list);
+		if (buf == NULL) {
+			cgsleep_ms(500);
+			continue;
+		}
+
 		int len = MIN(100, avail);
 		avail -= len;
 		char *p = buf;
+		p += rpc_buffer_write_header(buf, RPC_BUFFER_MAX_LEN, "sendwork");
 		p += sprintf(p, "[[");
 
 		applog(LOG_WARNING, "sending %d works", len);
+
 		for (int i=0; i<len; i++) {
 			struct work *work = get_work(thr, thr->id);
 			add_queued(thr->cgpu, work);
@@ -273,7 +393,19 @@ static void *work_sender(void *arg) {
 		}
 		p += sprintf(p, "]]");
 
-		json = call_server("sendwork", buf);
+		remains = RPC_BUFFER_MAX_LEN - (p - buf) - 1;
+
+		if (unlikely(remains < RPC_BUFFER_ENDING_LEN)) {
+			applog(LOG_ERR, "Not enough buffer for sending works");
+			rpc_buffer_free(&rust->buffer_list, buf);
+			cgsleep_ms(1000);
+			continue;
+		}
+
+		rpc_buffer_write_end(p, remains);
+
+		json = rpc_call_server(buf);
+		rpc_buffer_free(&rust->buffer_list, buf);
 		if (!json) {
 			applog(LOG_ERR, "send work failed");
 			cgsleep_ms(1000);
