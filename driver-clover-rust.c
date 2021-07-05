@@ -111,7 +111,7 @@ static json_t *rpc_call_server(const char *buf)
 {
 	CURL *curl = NULL;
 	json_t *json = NULL;
-	
+
 	curl = curl_easy_init();
 	if (curl == NULL) {
 		applog(LOG_ERR, "curl init failed");
@@ -120,7 +120,7 @@ static json_t *rpc_call_server(const char *buf)
 	json = json_rpc_call2(curl, "http://127.0.0.1:3030", buf);
 
 	curl_easy_cleanup(curl);
-	
+
 	return json;
 }
 
@@ -166,13 +166,13 @@ static void flush_work(struct cgpu_info *cgpu)
 
 static void rust_detect(bool hotplug)
 {
+	int retry = 10;
 	size_t name_size = 200;
 	char *device_name = NULL;
+	json_t *json = NULL;
 
 	if (hotplug)
 		return;
-
-	cgsleep_ms(100);
 
 	rustdrv_t *rust = calloc(sizeof(rustdrv_t), 1);
 	if (rust == NULL) {
@@ -189,8 +189,16 @@ static void rust_detect(bool hotplug)
 		return;
 	}
 
-	json_t *json = rpc_easy_call("device_info", "[]");
-	if (!json) {
+	while (retry-- > 0) {
+		json = rpc_easy_call("device_info", "[]");
+		if (json != NULL) {
+			break;
+		}
+		if (retry > 0) {
+			cgsleep_ms(10 * 1000);
+		}
+	}
+	if (json == NULL) {
 		applog(LOG_ERR, "get info failed");
 		return;
 	}
@@ -221,7 +229,7 @@ static int64_t rust_scanwork(struct thr_info *thr)
 {
 	static uint8_t subid_table[] = {0, 2, 4, 8};
 	struct cgpu_info *cgpu = thr->cgpu;
-	
+
 	if (cgpu->shutdown)
 		return 0;
 
@@ -230,6 +238,8 @@ static int64_t rust_scanwork(struct thr_info *thr)
 	json_t *json = rpc_easy_call("scanwork", "[]");
 	if (!json) {
 		applog(LOG_ERR, "scanwork result failed");
+		age_queued_work(cgpu, 180.0);
+		cgsleep_ms(500);
 		return 0;
 	}
 
@@ -363,7 +373,9 @@ static void *work_sender(void *arg) {
 		p += rpc_buffer_write_header(buf, RPC_BUFFER_MAX_LEN, "sendwork");
 		p += sprintf(p, "[[");
 
-		applog(LOG_WARNING, "sending %d works", len);
+		if (len > 10) {
+			applog(LOG_WARNING, "sending %d works", len);
+		}
 
 		for (int i=0; i<len; i++) {
 			struct work *work = get_work(thr, thr->id);
