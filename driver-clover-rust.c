@@ -251,7 +251,7 @@ static void *work_sender(void *arg) {
 		char *p = buf;
 		p += sprintf(p, "[[");
 
-		applog(LOG_WARNING, "sending %d works", len);
+		// applog(LOG_WARNING, "sending %d works", len);
 		for (int i=0; i<len; i++) {
 			struct work *work = get_work(thr, thr->id);
 			add_queued(thr->cgpu, work);
