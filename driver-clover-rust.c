@@ -293,17 +293,26 @@ static int64_t rust_scanwork(struct thr_info *thr)
 	return hashes;
 }
 
-static void fpga_get_statline_before(char *buf, size_t len, struct cgpu_info *cgpu)
+static void rust_get_statline_before(char *buf, size_t len, struct cgpu_info *cgpu)
 {
-	// clover_chain_t *chain = cgpu->device_data;
+	json_t *json = rpc_easy_call("device_info", "[]");
 
-	// tailsprintf(buf, len, "%s %d D%d T%d R%d",
-	// 	chain->name,
-	// 	chain->chip_count,
-	// 	opt_clover_device_diff,
-	// 	chain->chips->txfifo,
-	// 	chain->chips->rxfifo
-	// 	);
+	if (!json) {
+		applog(LOG_WARNING, "device info rpc failed");
+		return;
+	}
+	json_t *result = json_object_get(json, "result");
+	json_t *name = json_object_get(result, "name");
+	json_t *fan_speed_pct = json_object_get(result, "fan_speed_pct");
+	json_t *avg_voltage_mv = json_object_get(result, "avg_voltage_mv");
+	json_t *avg_temp_c = json_object_get(result, "avg_temp_c");
+	tailsprintf(buf, len, "%s %.1lf%% %.1lfmV %.1lfC",
+		json_string_value(name),
+		json_real_value(fan_speed_pct),
+		json_real_value(avg_voltage_mv),
+		json_real_value(avg_temp_c)
+	);
+	json_decref(json);
 }
 
 static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
@@ -433,77 +442,15 @@ static bool rust_thread_init(struct thr_info *thr)
 	return true;
 }
 
-
-// static bool queue_full(struct cgpu_info *cgpu) {
-// 	rustdrv_t *rust = cgpu->device_data;
-
-// 	if (rust->avail <= 0)
-// 	{
-// 		json_t *json = call_server(rust->curl, "queue_available", "[]");
-// 		if (!json) {
-// 			applog(LOG_ERR, "fetch queue_available failed");
-// 			cgsleep_ms(3000);
-// 			return true;
-// 		}
-// 		rust->avail = json_integer_value(json_object_get(json, "result"));
-// 		json_decref(json);
-// 		applog(LOG_WARNING, "sending work: %d", rust->avail);
-// 	}
-
-// 	while (rust->avail > 0) {
-// 		struct work *work = get_queued(cgpu);
-
-// 		if (!work)
-// 			return false;	//try later
-
-// 		char buf[4096];
-// 		// send_work(&self, work_id: u32, midstate_hex: Vec<String>, data_hex: String, flush: bool,
-// 		char *m[4];
-
-// 		for (int j=0;j<ARRAY_SIZE(m);j++) {
-// 			m[j] = bin2hex(work->midstates[j], 32);
-// 		}
-// 		char *data = bin2hex(work->data, sizeof(work->data));
-// 		sprintf(buf, "[ %d, [\"%s\", \"%s\", \"%s\", \"%s\"], \"%s\"]",
-// 			work->id,
-// 			m[0],
-// 			m[1],
-// 			m[2],
-// 			m[3],
-// 			data
-// 		);
-// 		for (int j=0;j<ARRAY_SIZE(m);j++) {
-// 			free(m[j]);
-// 		}
-// 		free(data);
-
-// 		json_t *json = call_server(rust->curl, "send_work", buf);
-// 		if (!json) {
-// 			applog(LOG_ERR, "send work failed");
-// 			cgsleep_ms(1000);
-// 			return false;
-// 		}
-// 		json_decref(json);
-// 		cgtime(&(work->tv_work_start));
-// 		// applog(LOG_ERR, "send work: %d", rust->avail);
-
-// 		rust->avail--;
-// 	}
-
-// 	return true;
-// }
-
 struct device_drv rust_drv = {
 	.drv_id = DRIVER_rust,
 	.dname = "RUST",
 	.name = "RUST",
 	.drv_detect = rust_detect,
-	// .hash_work = hash_queued_work,
 	.hash_work = hash_driver_work,
 	.scanwork = rust_scanwork,
-	// .queue_full = queue_full,
 	.flush_work = flush_work,
-	.get_statline_before = fpga_get_statline_before,
+	.get_statline_before = rust_get_statline_before,
 	.thread_init = rust_thread_init,
 	// .zero_stats = clover_zero_stats,
     .get_api_stats = clover_api_stats,
