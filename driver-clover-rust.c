@@ -36,6 +36,7 @@ typedef struct rpc_buffer_list_s {
 
 typedef struct {
 	pthread_t send_thread;
+	pthread_t time_shift_monitor_thread;
 	rpc_buffer_list_t buffer_list;
 } rustdrv_t;
 
@@ -162,6 +163,28 @@ static void flush_work(struct cgpu_info *cgpu)
 		return;
 	}
 	json_decref(json);
+}
+
+static void *time_shift_monitor(void *v)
+{
+	struct timeval last, now;
+
+	RenameThread("TimeShiftMon");
+
+	cgtime(&last);
+	while (42)
+	{
+		cgsleep_ms(1000 * 60);
+		cgtime(&now);
+		double shift = tdiff(&now, &last);
+
+		if (fabs(shift) > 3600)
+		{
+			applog(LOG_WARNING, "time shift detected (%.0lfs), zeroing stats", shift);
+			zero_stats();
+		}
+		memcpy(&last, &now, sizeof(last));
+	}
 }
 
 static void rust_detect(bool hotplug)
@@ -346,6 +369,8 @@ static void *work_sender(void *arg) {
 	char *buf = NULL;
 	int remains;
 
+	RenameThread("WSender");
+
 	json = rpc_easy_call("flush", "[]");
 	if (json != NULL) {
 		json_decref(json);
@@ -438,6 +463,8 @@ static bool rust_thread_init(struct thr_info *thr)
 	rustdrv_t *rust = cgpu->device_data;
 
 	pthread_create(&rust->send_thread, NULL, work_sender, thr);
+
+	pthread_create(&rust->time_shift_monitor_thread, NULL, time_shift_monitor, NULL);
 
 	return true;
 }
