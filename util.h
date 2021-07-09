@@ -190,13 +190,6 @@ struct network_id {
 
 int cg_get_netid(struct network_id *nid);
 
-#ifdef HAVE_CAMP
-void camp_str(const unsigned int *in, unsigned char *out, size_t len);
-void camp_save(const unsigned char num);
-unsigned char camp_load(void);
-int camp_ping(const char *url, const char *port, const unsigned char *message, size_t msgLen);
-#endif /* HAVE_CAMP */
-
 extern char *opt_event_file;
 extern int opt_event_max_num;
 

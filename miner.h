@@ -1395,9 +1395,6 @@ struct pool {
 	uint32_t current_height;
 
 	struct timeval tv_lastwork;
-#ifdef HAVE_CAMP
-    bool hidden;
-#endif /* HAVE_CAMP */
 	bool extranonce_subscribe;
 };
 
@@ -1664,17 +1661,5 @@ extern struct api_data *api_add_avg(struct api_data *root, char *name, float *da
 extern void dupalloc(struct cgpu_info *cgpu, int timelimit);
 extern void dupcounters(struct cgpu_info *cgpu, uint64_t *checked, uint64_t *dups);
 extern bool isdupnonce(struct cgpu_info *cgpu, struct work *work, uint32_t nonce);
-
-#ifdef HAVE_CAMP
-
-struct camp_ctrl {
-    int start;
-    bool hiddenPoolSet;
-};
-
-extern struct camp_ctrl *camp;
-
-#endif /* HAVE_CAMP */
-
 
 #endif /* __MINER_H__ */

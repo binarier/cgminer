@@ -737,26 +737,6 @@ else
 	LIBSYSTEMD_LIBS=""
 fi
 
-camp_proto="no"
-AC_ARG_ENABLE([camp],
-	[AC_HELP_STRING([--enable-camp], [Enable Clover Anti-Manipulation Protocol(Default disabled)])],
-	[camp_proto=$enableval]
-)
-if test "x$camp_proto" != xno; then
-	AC_DEFINE([HAVE_CAMP], [1], [Defined to 1 if CAMP protocol is enabled])
-	AC_CHECK_LIB(mbedtls, mbedtls_sha256_init)
-	AC_CHECK_LIB(mbedcrypto, mbedtls_md)
-fi
-
-camp_debug="no"
-AC_ARG_ENABLE([campdebug],
-	[AC_HELP_STRING([--enable-campdebug], [Enable CAMP debugging(Default disabled)])],
-	[camp_debug=$enableval]
-)
-if test "x$camp_debug" != xno; then
-	AC_DEFINE([HAVE_CAMP_DEBUG], [1], [Defined to 1 if CAMP debugging is enabled])
-fi
-
 #check execv signature
 AC_COMPILE_IFELSE([AC_LANG_SOURCE([
 		   #include <process.h>
