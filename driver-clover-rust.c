@@ -392,7 +392,7 @@ static void *work_sender(void *arg) {
 			for (int j=0;j<ARRAY_SIZE(m);j++) {
 				m[j] = bin2hex(work->midstates[j], 32);
 			}
-			char *data = bin2hex(work->data, sizeof(work->data));
+			char *data = bin2hex(work->data + 64, 12);
 			if (i > 0)
 				p += sprintf(p, ",");
 			p += sprintf(p, "{ \"work_id\" : %d, \"midstate_hex\" : [\"%s\", \"%s\", \"%s\", \"%s\"], \"data_hex\" : \"%s\"}",
