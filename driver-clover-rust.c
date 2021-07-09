@@ -340,7 +340,6 @@ static void rust_get_statline_before(char *buf, size_t len, struct cgpu_info *cg
 	json = rpc_easy_call("device_info", "[]");
 
 	if (!json) {
-		applog(LOG_WARNING, "device info rpc failed");
 		return;
 	}
 	json_t *result = json_object_get(json, "result");
