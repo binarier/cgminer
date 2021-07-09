@@ -276,5 +276,4 @@ extern int opt_clover_fan_min;
 extern int opt_clover_core_tuning_interval_ms;
 extern int opt_clover_tuning_file_interval_ms;
 extern bool opt_clover_debug;
-extern int opt_clover_wl_boost;
 #endif

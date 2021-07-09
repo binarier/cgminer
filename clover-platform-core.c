@@ -28,7 +28,6 @@ int opt_clover_core_powerup_delay_ms = 1;
 
 int opt_clover_level_voltage_start_mv = 410;
 bool opt_clover_debug = false;
-int opt_clover_wl_boost = 0;
 
 bool clover_setup_chains(clover_chain_t chains[])
 {
