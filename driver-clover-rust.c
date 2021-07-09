@@ -35,6 +35,7 @@ typedef struct rpc_buffer_list_s {
 } rpc_buffer_list_t;
 
 typedef struct {
+	bool shutdown;
 	pthread_t send_thread;
 	pthread_t time_shift_monitor_thread;
 	rpc_buffer_list_t buffer_list;
@@ -168,13 +169,21 @@ static void flush_work(struct cgpu_info *cgpu)
 static void *time_shift_monitor(void *v)
 {
 	struct timeval last, now;
+	int n = 0;
+	rustdrv_t *rust = (rustdrv_t *)v;
 
 	RenameThread("TimeShiftMon");
 
 	cgtime(&last);
-	while (42)
+	while (likely(!rust->shutdown))
 	{
-		cgsleep_ms(1000 * 60);
+		if (++n < 60) {
+			cgsleep_ms(1000);
+			continue;
+		}
+
+		n = 0;
+
 		cgtime(&now);
 		double shift = tdiff(&now, &last);
 
@@ -185,6 +194,8 @@ static void *time_shift_monitor(void *v)
 		}
 		memcpy(&last, &now, sizeof(last));
 	}
+
+	return NULL;
 }
 
 static void rust_detect(bool hotplug)
@@ -201,6 +212,8 @@ static void rust_detect(bool hotplug)
 	if (rust == NULL) {
 		return;
 	}
+	rust->shutdown = false;
+
 	device_name = (char *)calloc(1, name_size);
 	if (device_name == NULL) {
 		return;
@@ -318,7 +331,13 @@ static int64_t rust_scanwork(struct thr_info *thr)
 
 static void rust_get_statline_before(char *buf, size_t len, struct cgpu_info *cgpu)
 {
-	json_t *json = rpc_easy_call("device_info", "[]");
+	json_t *json = NULL;
+
+	if ((cgpu == NULL) || cgpu->shutdown) {
+		return;
+	}
+
+	json = rpc_easy_call("device_info", "[]");
 
 	if (!json) {
 		applog(LOG_WARNING, "device info rpc failed");
@@ -364,7 +383,8 @@ static struct api_data *clover_api_stats(struct cgpu_info *cgpu)
 static void *work_sender(void *arg) {
 	json_t *json = NULL;
 	struct thr_info *thr = arg;
-	rustdrv_t *rust = (rustdrv_t *)thr->cgpu->device_data;
+	struct cgpu_info *cgpu = thr->cgpu;
+	rustdrv_t *rust = (rustdrv_t *)cgpu->device_data;
 	int avail = 0;
 	char *buf = NULL;
 	int remains;
@@ -377,7 +397,7 @@ static void *work_sender(void *arg) {
 		json = NULL;
 	}
 
-	while (42) {
+	while (likely(!rust->shutdown)) {
 		if (avail == 0) {
 			json = rpc_easy_call("queue_available", "[]");
 			if (!json) {
@@ -408,7 +428,13 @@ static void *work_sender(void *arg) {
 		p += sprintf(p, "[[");
 
 		for (int i=0; i<len; i++) {
-			struct work *work = get_work(thr, thr->id);
+			struct work *work = NULL;
+
+			if (unlikely(rust->shutdown)) {
+				break;
+			}
+
+			work = get_work(thr, thr->id);
 			add_queued(thr->cgpu, work);
 			char *m[4];
 
@@ -443,6 +469,10 @@ static void *work_sender(void *arg) {
 			cgsleep_ms(1000);
 			continue;
 		}
+		if (unlikely(rust->shutdown)) {
+			rpc_buffer_free(&rust->buffer_list, buf);
+			continue;
+		}
 
 		rpc_buffer_write_end(p, remains);
 
@@ -455,6 +485,8 @@ static void *work_sender(void *arg) {
 		}
 		json_decref(json);
 	}
+
+	return NULL;
 }
 
 static bool rust_thread_init(struct thr_info *thr)
@@ -464,9 +496,22 @@ static bool rust_thread_init(struct thr_info *thr)
 
 	pthread_create(&rust->send_thread, NULL, work_sender, thr);
 
-	pthread_create(&rust->time_shift_monitor_thread, NULL, time_shift_monitor, NULL);
+	pthread_create(&rust->time_shift_monitor_thread, NULL, time_shift_monitor, rust);
 
 	return true;
+}
+
+static void rust_thread_shutdown(struct thr_info *thr)
+{
+	struct cgpu_info *cgpu = thr->cgpu;
+	rustdrv_t *rust = cgpu->device_data;
+
+	rust->shutdown = true;
+
+	pthread_join(rust->send_thread, NULL);
+	pthread_join(rust->time_shift_monitor_thread, NULL);
+
+	applog(LOG_WARNING, "%s: shutdown", cgpu->name);
 }
 
 struct device_drv rust_drv = {
@@ -479,6 +524,7 @@ struct device_drv rust_drv = {
 	.flush_work = flush_work,
 	.get_statline_before = rust_get_statline_before,
 	.thread_init = rust_thread_init,
+	.thread_shutdown = rust_thread_shutdown,
 	// .zero_stats = clover_zero_stats,
-    .get_api_stats = clover_api_stats,
+	.get_api_stats = clover_api_stats,
 };
