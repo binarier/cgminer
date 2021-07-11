@@ -39,6 +39,9 @@ typedef struct {
 	pthread_t send_thread;
 	pthread_t time_shift_monitor_thread;
 	rpc_buffer_list_t buffer_list;
+
+	struct timeval last_scanwork_fail;
+	struct timeval last_fetchqueue_fail;
 } rustdrv_t;
 
 static int rpc_buffer_list_init(rpc_buffer_list_t *list)
@@ -166,6 +169,23 @@ static void flush_work(struct cgpu_info *cgpu)
 	json_decref(json);
 }
 
+static inline bool check_elapsed_seconds(struct timeval *last, int64_t seconds)
+{
+	int64_t elapsed;
+	struct timeval now;
+	bool ret = false;
+
+	cgtime(&now);
+	elapsed = (int64_t)tdiff(&now, last);
+
+	if (elapsed >= seconds) {
+		memcpy(last, &now, sizeof(now));
+		ret = true;
+	}
+
+	return ret;
+}
+
 static void *time_shift_monitor(void *v)
 {
 	struct timeval last, now;
@@ -187,11 +207,11 @@ static void *time_shift_monitor(void *v)
 		cgtime(&now);
 		double shift = tdiff(&now, &last);
 
-		if (fabs(shift) > 3600)
-		{
+		if (fabs(shift) > 3600) {
 			applog(LOG_WARNING, "time shift detected (%.0lfs), zeroing stats", shift);
 			zero_stats();
 		}
+
 		memcpy(&last, &now, sizeof(last));
 	}
 
@@ -265,6 +285,7 @@ static int64_t rust_scanwork(struct thr_info *thr)
 {
 	static uint8_t subid_table[] = {0, 2, 4, 8};
 	struct cgpu_info *cgpu = thr->cgpu;
+	rustdrv_t *rust = (rustdrv_t *)cgpu->device_data;
 
 	if (cgpu->shutdown)
 		return 0;
@@ -273,7 +294,9 @@ static int64_t rust_scanwork(struct thr_info *thr)
 
 	json_t *json = rpc_easy_call("scanwork", "[]");
 	if (!json) {
-		applog(LOG_ERR, "scanwork result failed");
+		if (check_elapsed_seconds(&rust->last_scanwork_fail, 120)) {
+			applog(LOG_ERR, "scanwork result failed");
+		}
 		age_queued_work(cgpu, 60.0);
 		cgsleep_ms(500);
 		return 0;
@@ -400,7 +423,9 @@ static void *work_sender(void *arg) {
 		if (avail == 0) {
 			json = rpc_easy_call("queue_available", "[]");
 			if (!json) {
-				applog(LOG_ERR, "fetch queue_available failed");
+				if (check_elapsed_seconds(&rust->last_fetchqueue_fail, 120)) {
+					applog(LOG_ERR, "fetch queue_available failed");
+				}
 				cgsleep_ms(3000);
 				continue;
 			}
