@@ -8158,7 +8158,7 @@ static bool new_nonce(struct thr_info *thr, uint32_t nonce)
 	struct cgpu_info *cgpu = thr->cgpu;
 
 	if (unlikely(cgpu->last_nonce == nonce)) {
-		applog(LOG_INFO, "%s %d duplicate share detected as HW error",
+		applog(LOG_WARNING, "%s %d duplicate share detected as HW error",
 		       cgpu->drv->name, cgpu->device_id);
 		return false;
 	}
