@@ -4,6 +4,10 @@
 #include <semaphore.h>
 #include <jansson.h>
 
+#ifdef USE_CLOVER_LOG
+#include <clover-log.h>
+#endif /* USE_CLOVER_LOG */
+
 #if defined(unix) || defined(__APPLE__)
 	#include <errno.h>
 	#include <pthread.h>
@@ -190,27 +194,10 @@ struct network_id {
 
 int cg_get_netid(struct network_id *nid);
 
-extern char *opt_event_file;
-extern int opt_event_max_num;
-
-struct cgevents_s {
-    pthread_mutex_t lock;
-    int save_flag;
-    json_t *events;
-};
-
-extern struct cgevents_s *cgevents;
-
-void cgevent_init(void);
-
-#define cgevent_add(_prio, _fmt, ...) do { \
-	if (cgevents != NULL) { \
-		char tmp43[256]; \
-		snprintf(tmp43, sizeof(tmp43), _fmt, ##__VA_ARGS__); \
-		_cgevent_add(_prio, tmp43); \
-	} \
-} while (0)
-
-void _cgevent_add(int prio, const char *message);
+#ifdef USE_CLOVER_LOG
+#define cgevent_add(_prio, _fmt, ...) clog_send(NULL, _prio, _fmt, ##__VA_ARGS__)
+#else
+#define cgevent_add(_prio, _fmt, ...) (0)
+#endif /* USE_CLOVER_LOG */
 
 #endif /* __UTIL_H__ */

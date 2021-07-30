@@ -10514,8 +10514,6 @@ int main(int argc, char *argv[])
 		setlogmask(LOG_UPTO(LOG_NOTICE));
 #endif
 
-    cgevent_init();
-
 	total_control_threads = CONTROL_THREADS_NUM;
 	control_thr = cgcalloc(total_control_threads, sizeof(*thr));
 

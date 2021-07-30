@@ -422,6 +422,17 @@ if test "x$cloverrust" = xyes; then
 fi
 AM_CONDITIONAL([HAS_CLOVER_RUST], [test x$cloverrust = xyes])
 
+cloverlog="no"
+AC_ARG_ENABLE([clover-log],
+	[AC_HELP_STRING([--enable-clover-log],[use clover log interface to save events])],
+	[cloverlog=$enableval]
+	)
+if test "x$cloverlog" = xyes; then
+	AC_DEFINE([USE_CLOVER_LOG], [1], [Defined to 1 if clover log is used])
+	AC_CHECK_LIB(cloverlog, clog_send)
+fi
+AM_CONDITIONAL([HAS_CLOVER_LOG], [test x$cloverlog = xyes])
+
 cointerra="no"
 
 AC_ARG_ENABLE([cointerra],

@@ -4163,68 +4163,6 @@ static void lcddata(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __mayb
 		io_close(io_data);
 }
 
-static void minerevents(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __maybe_unused char *param, bool isjson, __maybe_unused char group)
-{
-	struct api_data *root = NULL;
-	bool io_open;
-    int index;
-    json_t *ev_obj, *ev_prio, *ev_time, *ev_elapsed, *ev_msg;
-    int prio, elapsed;
-    time_t time;
-    const char *msg = NULL;
-    const char *type = NULL;
-
-    if (json_array_size(cgevents->events) == 0) {
-        message(io_data, MSG_NO_EVENT, 0, NULL, isjson);
-        return;
-    }
-
-	message(io_data, MSG_EVENTS, 0, NULL, isjson);
-
-    if (isjson) {
-        io_open = io_add(io_data, COMSTR JSON_EVENTS);
-    }
-
-    mutex_lock(&cgevents->lock);
-
-    json_array_foreach(cgevents->events, index, ev_obj) {
-        ev_prio = json_object_get(ev_obj, "prio");
-        if (!ev_prio)
-            break;
-        prio = json_integer_value(ev_prio);
-        root = api_add_int(root, "Prio", &prio, false);
-
-        ev_time = json_object_get(ev_obj, "time");
-        if (!ev_time)
-            break;
-        time = (time_t)json_integer_value(ev_time);
-        root = api_add_time(root, "Time", &time, false);
-
-        ev_elapsed = json_object_get(ev_obj, "elapsed");
-        if (!ev_elapsed)
-            break;
-        elapsed = json_integer_value(ev_elapsed);
-        root = api_add_int(root, "Elapsed", &elapsed, false);
-
-        ev_msg = json_object_get(ev_obj, "msg");
-        if (!ev_msg)
-            break;
-        msg = json_string_value(ev_msg);
-        if (!msg)
-            break;
-        root = api_add_const(root, "Event", msg, false);
-
-        root = print_data(io_data, root, isjson, isjson && (index > 0));
-    }
-
-    mutex_unlock(&cgevents->lock);
-
-    if (isjson && io_open) {
-		io_close(io_data);
-    }
-}
-
-
 static void checkcommand(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char *param, bool isjson, char group);
 
 struct CMDS {
@@ -4284,7 +4222,6 @@ struct CMDS {
 	{ "asccount",		asccount,	false,	true },
 	{ "lcd",		lcddata,	false,	true },
 	{ "lockstats",		lockstats,	true,	true },
-    { "events",    minerevents,    false,  true},
 	{ NULL,			NULL,		false,	false }
 };
 
