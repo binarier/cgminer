@@ -2271,12 +2271,6 @@ static struct opt_table opt_config_table[] = {
 	OPT_WITHOUT_ARG("--worktime",
 			opt_set_bool, &opt_worktime,
 			"Display extra work time debug information"),
-    OPT_WITH_ARG("--event-file",
-		     opt_set_charp, NULL, &opt_event_file,
-		     "Full path to the event file"),
-    OPT_WITH_ARG("--event-limit",
-		     set_int_1_to_255, NULL, &opt_event_max_num,
-		     "Maximum number of events to store"),
 	OPT_ENDTABLE
 };
 
