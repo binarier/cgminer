@@ -10764,7 +10764,7 @@ begin_bench:
 		"STATUS=Started");
 #endif
 
-    cgevent_add(LOG_INFO, "Mining started");
+    /*cgevent_add(LOG_INFO, "Mining started");*/
 
     /* Once everything is set up, main() becomes the getwork scheduler */
 	while (42) {
