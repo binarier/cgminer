@@ -538,6 +538,16 @@ static void rust_thread_shutdown(struct thr_info *thr)
 	applog(LOG_WARNING, "%s: shutdown", cgpu->name);
 }
 
+static void clover_identify(__maybe_unused struct cgpu_info *cgpu)
+{
+	json_t *json = rpc_easy_call("identify", "[]");
+	if (json != NULL) {
+		json_decref(json);
+		json = NULL;
+	}
+}
+
+
 struct device_drv rust_drv = {
 	.drv_id = DRIVER_rust,
 	.dname = "RUST",
@@ -551,4 +561,5 @@ struct device_drv rust_drv = {
 	.thread_shutdown = rust_thread_shutdown,
 	// .zero_stats = clover_zero_stats,
 	.get_api_stats = clover_api_stats,
+	.identify_device = clover_identify,
 };
