@@ -284,6 +284,7 @@ static void rust_detect(bool hotplug)
 static int64_t rust_scanwork(struct thr_info *thr)
 {
 	static uint8_t subid_table[] = {0, 2, 4, 8};
+	uint32_t subid_limit = sizeof(subid_table) / sizeof(uint8_t);
 	struct cgpu_info *cgpu = thr->cgpu;
 	rustdrv_t *rust = (rustdrv_t *)cgpu->device_data;
 
@@ -314,6 +315,10 @@ static int64_t rust_scanwork(struct thr_info *thr)
 		struct work *work = find_queued_work_byid(cgpu, work_id);
 		if (!work) {
 			applog(LOG_WARNING, "workid %d not found", work_id);
+			continue;
+		}
+		if (sub_id >= subid_limit) {
+			applog(LOG_ERR, "invalid sub_id %u", sub_id);
 			continue;
 		}
 		work->micro_job_id = subid_table[sub_id];
