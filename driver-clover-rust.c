@@ -220,7 +220,6 @@ static void *time_shift_monitor(void *v)
 
 static void rust_detect(bool hotplug)
 {
-	int retry = 10;
 	size_t name_size = 200;
 	char *device_name = NULL;
 	json_t *json = NULL;
@@ -245,14 +244,12 @@ static void rust_detect(bool hotplug)
 		return;
 	}
 
-	while (retry-- > 0) {
+	while (42) {
 		json = rpc_easy_call("device_info", "[]");
 		if (json != NULL) {
 			break;
 		}
-		if (retry > 0) {
-			cgsleep_ms(10 * 1000);
-		}
+		cgsleep_ms(5 * 1000);
 	}
 	if (json == NULL) {
 		applog(LOG_ERR, "get info failed");
