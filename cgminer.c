@@ -5710,6 +5710,36 @@ void remove_pool(struct pool *pool)
 	total_pools--;
 }
 
+/* Force the detached pool threads to quit */
+static void _kill_pools(void)
+{
+	int i, n = 0;
+	struct pool *p = NULL;
+
+
+	for (i = 0; i < total_pools; i++) {
+		p = pools[i];
+		if (!p->removed) {
+			n += 1;
+			remove_pool(p);
+		}
+		if (p->testing) {
+			pthread_cancel(p->test_thread);
+		}
+		if (p->sthread_started) {
+			tq_freeze(p->stratum_q);
+			pthread_cancel(p->stratum_sthread);
+		}
+		if (p->rthread_started) {
+			pthread_cancel(p->stratum_rthread);
+		}
+	}
+
+	if (n > 0) {
+		applog(LOG_INFO, "Pools stopped");
+	}
+}
+
 /* add a mutex if this needs to be thread safe in the future */
 static struct JE {
 	char *buf;
@@ -6953,13 +6983,17 @@ static void *stratum_rthread(void *userdata)
 	char threadname[16];
 
 	pthread_detach(pthread_self());
+	pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
 
 	snprintf(threadname, sizeof(threadname), "%d/RStratum", pool->pool_no);
 	RenameThread(threadname);
 
+	pool->rthread_started = true;
+
 	while (42) {
 		struct timeval timeout;
 		int sel_ret;
+		int sel_retry;
 		fd_set rd;
 		char *s;
 
@@ -6985,20 +7019,43 @@ static void *stratum_rthread(void *userdata)
 			}
 		}
 
-		FD_ZERO(&rd);
-		FD_SET(pool->sock, &rd);
-		timeout.tv_sec = 90;
-		timeout.tv_usec = 0;
-
 		/* The protocol specifies that notify messages should be sent
 		 * every minute so if we fail to receive any for 90 seconds we
 		 * assume the connection has been dropped and treat this pool
 		 * as dead */
-		if (!sock_full(pool) && (sel_ret = select(pool->sock + 1, &rd, NULL, NULL, &timeout)) < 1) {
-			applog(LOG_DEBUG, "Stratum select failed on pool %d with value %d", pool->pool_no, sel_ret);
-			s = NULL;
-		} else
+		s = NULL;
+		if (sock_full(pool)) {
 			s = recv_line(pool);
+		}
+		else {
+			sel_retry = 90;
+
+			while (sel_retry-- > 0) {
+
+				FD_ZERO(&rd);
+				FD_SET(pool->sock, &rd);
+				timeout.tv_sec = 1;
+				timeout.tv_usec = 0;
+
+				sel_ret = select(pool->sock + 1, &rd, NULL, NULL, &timeout);
+
+				if (unlikely(pool->removed)) {
+					suspend_stratum(pool);
+					goto out;
+				}
+				if (sel_ret == 0) {
+					continue;
+				}
+				if (sel_ret < 0) {
+					applog(LOG_DEBUG, "Stratum select failed on pool %d with value %d", pool->pool_no, sel_ret);
+				}
+				else {
+					s = recv_line(pool);
+				}
+				break;
+			}
+		}
+
 		if (!s) {
 			applog(LOG_NOTICE, "Stratum connection to pool %d interrupted", pool->pool_no);
 			pool->getfail_occasions++;
@@ -7043,6 +7100,7 @@ static void *stratum_rthread(void *userdata)
 	}
 
 out:
+	pool->rthread_started = false;
 	return NULL;
 }
 
@@ -7057,6 +7115,7 @@ static void *stratum_sthread(void *userdata)
 	char threadname[16];
 
 	pthread_detach(pthread_self());
+	pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
 
 	snprintf(threadname, sizeof(threadname), "%d/SStratum", pool->pool_no);
 	RenameThread(threadname);
@@ -7064,6 +7123,8 @@ static void *stratum_sthread(void *userdata)
 	pool->stratum_q = tq_new();
 	if (!pool->stratum_q)
 		quit(1, "Failed to create stratum_q in stratum_sthread");
+
+	pool->sthread_started = true;
 
 	while (42) {
 		char noncehex[12], nonce2hex[20], s[1024];
@@ -7078,8 +7139,12 @@ static void *stratum_sthread(void *userdata)
 			break;
 
 		work = tq_pop(pool->stratum_q, NULL);
-		if (unlikely(!work))
+		if (unlikely(!work)) {
+			if (pool->removed) {
+				break;
+			}
 			quit(1, "Stratum q returned empty work");
+		}
 
 		if (unlikely(work->nonce2_len > 8)) {
 			applog(LOG_ERR, "Pool %d asking for inappropriately long nonce2 length %d",
@@ -7194,6 +7259,7 @@ static void *stratum_sthread(void *userdata)
 	 * work still trying to be submitted to the removed pool. */
 	tq_freeze(pool->stratum_q);
 
+	pool->sthread_started = false;
 	return NULL;
 }
 
@@ -9513,6 +9579,8 @@ void __quit(int status, bool clean)
 	if (unlikely(pthread_create(&killall_t, NULL, killall_thread, NULL)))
 		exit(1);
 
+	_kill_pools();
+
 	if (clean)
 		clean_up(false);
 #ifdef HAVE_CURSES
@@ -9562,6 +9630,7 @@ static void *test_pool_thread(void *arg)
 
 	RenameThreadF("TP%d", pool->pool_no);
 
+	pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
 	if (!pool->blocking)
 		pthread_detach(pthread_self());
 retry:
@@ -9593,8 +9662,8 @@ retry:
 		}
 	}
 
-	pool->testing = false;
 out:
+	pool->testing = false;
 	return NULL;
 }
 

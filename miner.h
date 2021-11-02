@@ -1347,7 +1347,9 @@ struct pool {
 	bool stratum_notify;
 	struct stratum_work swork;
 	pthread_t stratum_sthread;
+	bool sthread_started;
 	pthread_t stratum_rthread;
+	bool rthread_started;
 	pthread_mutex_t stratum_lock;
 	struct thread_q *stratum_q;
 	int sshares; /* stratum shares submitted waiting on response */
