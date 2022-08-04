@@ -37,6 +37,8 @@ typedef struct rpc_buffer_list_s {
 typedef struct {
 	bool shutdown;
 	pthread_t send_thread;
+	pthread_cond_t send_cond;
+	pthread_mutex_t send_lock;
 	pthread_t time_shift_monitor_thread;
 	rpc_buffer_list_t buffer_list;
 
@@ -69,6 +71,23 @@ static int rpc_buffer_list_init(rpc_buffer_list_t *list)
 	mutex_unlock(&list->lock);
 
 	return ret;
+}
+
+static void rpc_buffer_list_destroy(rpc_buffer_list_t *list)
+{
+	struct list_head *pe = NULL;
+
+	mutex_lock(&list->lock);
+
+	while (!list_empty(&list->head)) {
+		pe = list->head.next;
+		list_del(pe);
+		free(pe);
+	}
+
+	mutex_unlock(&list->lock);
+
+	mutex_destroy(&list->lock);
 }
 
 static inline char *rpc_buffer_alloc(rpc_buffer_list_t *list)
@@ -157,8 +176,48 @@ static json_t *rpc_easy_call(const char *method, const char *params)
 	return rpc_call_server(buf);
 }
 
+static inline int send_work_signal(rustdrv_t *rust)
+{
+	mutex_lock(&rust->send_lock);
+
+	pthread_cond_signal(&rust->send_cond);
+
+	mutex_unlock(&rust->send_lock);
+
+	return 0;
+}
+
+static inline void send_work_wait(rustdrv_t *rust)
+{
+	struct timespec ts;
+	struct timespec tsdiff = {0, 500000000};
+	struct timeval now;
+	int rc = 0;
+
+	applog(LOG_DEBUG, "send work wait for signal");
+
+	cgtime(&now);
+	timeval_to_spec(&ts, &now);
+	timeraddspec(&ts, &tsdiff);
+
+	mutex_lock(&rust->send_lock);
+
+	rc = pthread_cond_timedwait(&rust->send_cond, &rust->send_lock, &ts);
+
+	mutex_unlock(&rust->send_lock);
+
+	if (rc == 0) {
+		applog(LOG_INFO, "send work signaled");
+	}
+	else if (rc == ETIMEDOUT) {
+		applog(LOG_DEBUG, "send work wait timed out");
+	}
+}
+
 static void flush_work(struct cgpu_info *cgpu)
 {
+	rustdrv_t *rust = NULL;
+
 	applog(LOG_WARNING, "flushing server");
 
 	json_t *json = rpc_easy_call("flush", "[]");
@@ -166,6 +225,10 @@ static void flush_work(struct cgpu_info *cgpu)
 		applog(LOG_ERR, "flush failed");
 		return;
 	}
+
+	rust = (rustdrv_t *)cgpu->device_data;
+	send_work_signal(rust);
+
 	json_decref(json);
 }
 
@@ -218,6 +281,43 @@ static void *time_shift_monitor(void *v)
 	return NULL;
 }
 
+static rustdrv_t *rust_drv_init(void)
+{
+	rustdrv_t *rust = NULL;
+
+	rust = (rustdrv_t *)calloc(sizeof(rustdrv_t), 1);
+	if (rust == NULL) {
+		return NULL;
+	}
+	rust->shutdown = false;
+	if (pthread_cond_init(&rust->send_cond, NULL) != 0) {
+		applog(LOG_ERR, "Failed to init send_cond");
+		free(rust);
+		return NULL;
+	}
+	mutex_init(&rust->send_lock);
+
+	if (rpc_buffer_list_init(&rust->buffer_list) != 0) {
+		applog(LOG_ERR, "No memory");
+		mutex_destroy(&rust->send_lock);
+		pthread_cond_destroy(&rust->send_cond);
+		free(rust);
+		return NULL;
+	}
+
+	return rust;
+}
+
+static void rust_drv_destroy(rustdrv_t *rust)
+{
+	rpc_buffer_list_destroy(&rust->buffer_list);
+
+	pthread_cond_destroy(&rust->send_cond);
+	mutex_destroy(&rust->send_lock);
+
+	free(rust);
+}
+
 static void rust_detect(bool hotplug)
 {
 	size_t name_size = 200;
@@ -227,22 +327,17 @@ static void rust_detect(bool hotplug)
 	if (hotplug)
 		return;
 
-	rustdrv_t *rust = calloc(sizeof(rustdrv_t), 1);
+	rustdrv_t *rust = rust_drv_init();
 	if (rust == NULL) {
 		return;
 	}
-	rust->shutdown = false;
 
 	device_name = (char *)calloc(1, name_size);
 	if (device_name == NULL) {
+		rust_drv_destroy(rust);
 		return;
 	}
 	sprintf(device_name, "%s", "unknown");
-
-	if (rpc_buffer_list_init(&rust->buffer_list) != 0) {
-		applog(LOG_ERR, "No memory");
-		return;
-	}
 
 	while (42) {
 		json = rpc_easy_call("device_info", "[]");
@@ -253,6 +348,8 @@ static void rust_detect(bool hotplug)
 	}
 	if (json == NULL) {
 		applog(LOG_ERR, "get info failed");
+		rust_drv_destroy(rust);
+		free(device_name);
 		return;
 	}
 	json_t *result = json_object_get(json, "result");
@@ -277,7 +374,6 @@ static void rust_detect(bool hotplug)
 	return;
 }
 
-
 static int64_t rust_scanwork(struct thr_info *thr)
 {
 	static uint8_t subid_table[] = {0, 2, 4, 8};
@@ -295,7 +391,7 @@ static int64_t rust_scanwork(struct thr_info *thr)
 		if (check_elapsed_seconds(&rust->last_scanwork_fail, 120)) {
 			applog(LOG_ERR, "scanwork result failed");
 		}
-		age_queued_work(cgpu, 60.0);
+		age_queued_work(cgpu, 100.0);
 		cgsleep_ms(500);
 		return 0;
 	}
@@ -350,7 +446,7 @@ static int64_t rust_scanwork(struct thr_info *thr)
 	}
 	json_decref(json);
 
-	age_queued_work(cgpu, 60.0);
+	age_queued_work(cgpu, 100.0);
 	return hashes;
 }
 
@@ -437,13 +533,14 @@ static void *work_sender(void *arg) {
 		}
 
 		if (avail <= 0) {
-			cgsleep_ms(500);
+			send_work_wait(rust);
 			continue;
 		}
 
 		buf = rpc_buffer_alloc(&rust->buffer_list);
 		if (buf == NULL) {
-			cgsleep_ms(500);
+			applog(LOG_ERR, "Failed to alloc buffer to send works");
+			cgsleep_ms(100);
 			continue;
 		}
 
@@ -490,7 +587,7 @@ static void *work_sender(void *arg) {
 		remains = RPC_BUFFER_MAX_LEN - (p - buf) - 1;
 
 		if (unlikely(remains < RPC_BUFFER_ENDING_LEN)) {
-			applog(LOG_ERR, "Not enough buffer for sending works");
+			applog(LOG_ERR, "Buffer not long enough for works");
 			rpc_buffer_free(&rust->buffer_list, buf);
 			cgsleep_ms(1000);
 			continue;
@@ -537,6 +634,8 @@ static void rust_thread_shutdown(struct thr_info *thr)
 	pthread_join(rust->send_thread, NULL);
 	pthread_join(rust->time_shift_monitor_thread, NULL);
 
+	rust_drv_destroy(rust);
+
 	applog(LOG_WARNING, "%s: shutdown", cgpu->name);
 }
 
@@ -548,7 +647,6 @@ static void clover_identify(__maybe_unused struct cgpu_info *cgpu)
 		json = NULL;
 	}
 }
-
 
 struct device_drv rust_drv = {
 	.drv_id = DRIVER_rust,
