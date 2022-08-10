@@ -391,7 +391,7 @@ static int64_t rust_scanwork(struct thr_info *thr)
 		if (check_elapsed_seconds(&rust->last_scanwork_fail, 120)) {
 			applog(LOG_ERR, "scanwork result failed");
 		}
-		age_queued_work(cgpu, 100.0);
+		age_queued_work(cgpu, 60.0);
 		cgsleep_ms(500);
 		return 0;
 	}
@@ -446,7 +446,7 @@ static int64_t rust_scanwork(struct thr_info *thr)
 	}
 	json_decref(json);
 
-	age_queued_work(cgpu, 100.0);
+	age_queued_work(cgpu, 60.0);
 	return hashes;
 }
 
