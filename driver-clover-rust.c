@@ -44,6 +44,8 @@ typedef struct {
 
 	struct timeval last_scanwork_fail;
 	struct timeval last_fetchqueue_fail;
+
+	int core_factor;
 } rustdrv_t;
 
 static int rpc_buffer_list_init(rpc_buffer_list_t *list)
@@ -357,6 +359,14 @@ static void rust_detect(bool hotplug)
 	strncpy(device_name, json_string_value(name), name_size);
 	int device_diff = json_integer_value(json_object_get(result, "device_diff"));
 	applog(LOG_WARNING, "Detected: %s / %d", json_string_value(name), device_diff);
+	json_t *core_factor = json_object_get(result, "core_factor");
+	if (core_factor) {
+		rust->core_factor = json_integer_value(core_factor);
+	} else {
+		rust->core_factor = 4;
+	}
+
+	applog(LOG_WARNING, "Core factor: %d", rust->core_factor);
 
 	rust_drv.max_diff = device_diff;
 	rust_drv.min_diff = device_diff;
@@ -376,8 +386,6 @@ static void rust_detect(bool hotplug)
 
 static int64_t rust_scanwork(struct thr_info *thr)
 {
-	static uint8_t subid_table[] = {0, 2, 4, 8};
-	uint32_t subid_limit = sizeof(subid_table) / sizeof(uint8_t);
 	struct cgpu_info *cgpu = thr->cgpu;
 	rustdrv_t *rust = (rustdrv_t *)cgpu->device_data;
 
@@ -410,12 +418,12 @@ static int64_t rust_scanwork(struct thr_info *thr)
 			applog(LOG_WARNING, "workid %d not found", work_id);
 			continue;
 		}
-		if (sub_id >= subid_limit) {
+		if (sub_id >= (1<<VMASK_BITS)) {
 			applog(LOG_ERR, "invalid sub_id %u", sub_id);
 			continue;
 		}
-		work->micro_job_id = subid_table[sub_id];
-		memcpy(work->data, &(work->pool->vmask_001[work->micro_job_id]), 4);
+		work->micro_job_id = sub_id;
+		memcpy(work->data, &(work->pool->vmask_versions[sub_id]), 4);
 		set_work_ntime(work, ntime);
 		if (!test_nonce_diff(work, nonce, work->device_diff))	//TODO diff
 		{
@@ -559,28 +567,28 @@ static void *work_sender(void *arg) {
 
 			work = get_work(thr, thr->id);
 			add_queued(thr->cgpu, work);
-			char *m[4];
 
 			cgtime(&(work->tv_work_start));
 
-			for (int j=0;j<ARRAY_SIZE(m);j++) {
-				m[j] = bin2hex(work->midstates[j], 32);
-			}
 			char *data = bin2hex(work->data + 64, 12);
-			if (i > 0)
+			if (i > 0) {
 				p += sprintf(p, ",");
-			p += sprintf(p, "{ \"work_id\" : %d, \"midstate_hex\" : [\"%s\", \"%s\", \"%s\", \"%s\"], \"data_hex\" : \"%s\"}",
+			}
+			p += sprintf(p, "{ \"work_id\" : %d, \"data_hex\" : \"%s\", \"midstate_hex\" : [",
 				work->id,
-				m[0],
-				m[1],
-				m[2],
-				m[3],
 				data
 			);
-			for (int j=0;j<ARRAY_SIZE(m);j++) {
-				free(m[j]);
-			}
 			free(data);
+
+			for (int j=0;j<rust->core_factor;j++) {
+				char *hex = bin2hex(work->midstates[j], 32);
+				if (j > 0) {
+					p += sprintf(p, ",");
+				}
+				p += sprintf(p,"\"%s\"", hex);
+				free(hex);
+			}
+			p += sprintf(p, "]}");
 		}
 		p += sprintf(p, "]]");
 

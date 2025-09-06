@@ -2219,7 +2219,7 @@ static int calculate_num_bits(int num)
 	return ret;
 }
 
-static void get_vmask(struct pool *pool, char *bbversion)
+static bool get_vmask(struct pool *pool, char *bbversion)
 {
 	char defaultStr[9]= "00000000";
 	int bversion, num_bits, i, j;
@@ -2231,100 +2231,137 @@ static void get_vmask(struct pool *pool, char *bbversion)
 	p1 = (uint32_t *)buffer;
 	bversion = strtol(bbversion, NULL, 16);
 
-	for (i = 0; i < 4; i++) {
-		uiMagicNum = bversion | pool->vmask_003[i];
-		//printf("[ccx]uiMagicNum:0x%x. \n", uiMagicNum);
-		*p1 = bswap_32(uiMagicNum);
+	uint32_t mask = pool->vmask_mask;
+	applog(LOG_ERR, "Pool %d mask:0x%x.", pool->pool_no, mask);
 
-		//printf("[ccx]*p1:0x%x. \n", *p1);
-		switch(i) {
-			case 0:
-				pool->vmask_001[8] = *p1;
-				break;
-			case 1:
-				pool->vmask_001[4] = *p1;
-				break;
-			case 2:
-				pool->vmask_001[2] = *p1;
-				break;
-			case 3:
-				pool->vmask_001[0] = *p1;
-				break;
-			default:
-				break;
+	// 获取几个需要修改的掩码位置
+	int pos[VMASK_BITS] = {0};
+	int p = 0;
+	for (i = 0; i<32 && p < VMASK_BITS; i++) {
+		if ((mask >> i) & 1) {
+			pos[p] = i;
+			p++;
 		}
 	}
-
-	for (i = 0; i < 16; i++) {
-		if ((i!= 2) && (i!=4) && (i!=8))
-			pool->vmask_001[i] = pool->vmask_001[0];
+	if (p < VMASK_BITS) {
+		applog(LOG_ERR, "Pool %d mask:0x%x is not valid, less than %d bits set.",
+			pool->pool_no, mask, VMASK_BITS);
+		return;
 	}
 
-	for (i = 0; i < 16; i++)
-		memcpy(pool->vmask_002[i], defaultStr, 9);
+	applog(LOG_DEBUG, "Pool %d bversion:0x%x.", pool->pool_no, bversion);
 
-	for (i = 0; i < 3; i++) {
-		char cMask[12];
-
-		tmpstr = (char *)cgcalloc(9, 1);
-		num_bits = calculate_num_bits(pool->vmask_003[i]);
-		for (j = 0; j < (8-num_bits); j++)
-			tmpstr[j] = '0';
-
-		snprintf(cMask, 9, "%x", pool->vmask_003[i]);
-		memcpy(tmpstr + 8 - num_bits, cMask, num_bits);
-		tmpstr[8] = '\0';
-
-		//printf("[ccx]tmpstr:%s. \n", tmpstr);
-		switch(i) {
-			case 0:
-				memcpy(pool->vmask_002[8], tmpstr, 9);
-				break;
-			case 1:
-				memcpy(pool->vmask_002[4], tmpstr, 9);
-				break;
-			case 2:
-				memcpy(pool->vmask_002[2], tmpstr, 9);
-				break;
-			default:
-				break;
+	// 相当于把i这几位打散了放到pos对应的位中去
+	for (i=0; i < (1<<VMASK_BITS); i++) {
+		uint32_t masked_version = bversion & ~mask;	// 初值是矿池给的version，并且清除mask对应的位置
+		for (j=0;j<VMASK_BITS;j++) {
+			// 处理vmask_versions[i]的每个pos[j]的位置
+			if ((i>>j) & 1) {
+				// 置1
+				masked_version |= (1 << pos[j]);
+			}
 		}
-		free(tmpstr);
+		pool->vmask_versions[i] = bswap_32(masked_version);
+		applog(LOG_DEBUG, "Pool %d vmask_versions[%d]: %08x / %08x.", pool->pool_no, i, masked_version, pool->vmask_versions[i]);
 	}
+
+
+	// for (i = 0; i < 4; i++) {
+	// 	uiMagicNum = bversion | pool->vmask_003[i];
+	// 	//printf("[ccx]uiMagicNum:0x%x. \n", uiMagicNum);
+	// 	*p1 = bswap_32(uiMagicNum);
+
+	// 	//printf("[ccx]*p1:0x%x. \n", *p1);
+	// 	switch(i) {
+	// 		case 0:
+	// 			pool->vmask_001[8] = *p1;
+	// 			break;
+	// 		case 1:
+	// 			pool->vmask_001[4] = *p1;
+	// 			break;
+	// 		case 2:
+	// 			pool->vmask_001[2] = *p1;
+	// 			break;
+	// 		case 3:
+	// 			pool->vmask_001[0] = *p1;
+	// 			break;
+	// 		default:
+	// 			break;
+	// 	}
+	// }
+
+	// for (i = 0; i < 16; i++) {
+	// 	if ((i!= 2) && (i!=4) && (i!=8))
+	// 		pool->vmask_001[i] = pool->vmask_001[0];
+	// }
+
+	// for (i = 0; i < 16; i++)
+	// 	memcpy(pool->vmask_002[i], defaultStr, 9);
+
+	// for (i = 0; i < 3; i++) {
+	// 	char cMask[12];
+
+	// 	tmpstr = (char *)cgcalloc(9, 1);
+	// 	num_bits = calculate_num_bits(pool->vmask_003[i]);
+	// 	for (j = 0; j < (8-num_bits); j++)
+	// 		tmpstr[j] = '0';
+
+	// 	snprintf(cMask, 9, "%x", pool->vmask_003[i]);
+	// 	memcpy(tmpstr + 8 - num_bits, cMask, num_bits);
+	// 	tmpstr[8] = '\0';
+
+	// 	//printf("[ccx]tmpstr:%s. \n", tmpstr);
+	// 	switch(i) {
+	// 		case 0:
+	// 			memcpy(pool->vmask_002[8], tmpstr, 9);
+	// 			break;
+	// 		case 1:
+	// 			memcpy(pool->vmask_002[4], tmpstr, 9);
+	// 			break;
+	// 		case 2:
+	// 			memcpy(pool->vmask_002[2], tmpstr, 9);
+	// 			break;
+	// 		default:
+	// 			break;
+	// 	}
+	// 	free(tmpstr);
+	// }
+	return true;
 }
 
 static bool set_vmask(struct pool *pool, json_t *val)
 {
-	int mask, tmpMask = 0, cnt = 0, i, rem;
+	int mask, tmpMask = 0, cnt = 0, i, rem, j;
 	const char *version_mask;
 
 	version_mask = json_string_value(val);
-	applog(LOG_INFO, "Pool %d version_mask:%s.", pool->pool_no, version_mask);
+	applog(LOG_ERR, "Pool %d version_mask:%s.", pool->pool_no, version_mask);
 
 	mask = strtol(version_mask, NULL, 16);
 	if (!mask)
 		return false;
+	pool->vmask_mask = mask;
 
-	pool->vmask_003[0] = mask;
+	// pool->vmask_003[0] = mask;
 
-	while (mask % 16 == 0) {
-		cnt++;
-		mask /= 16;
-	}
+	// while (mask % 16 == 0) {
+	// 	cnt++;
+	// 	mask /= 16;
+	// }
 
-	if ((rem = mask % 16))
-		tmpMask = rem;
-	else if ((rem = mask % 8))
-		tmpMask = rem;
-	else if ((rem = mask % 4))
-		tmpMask = rem;
-	else if ((rem = mask % 2))
-		tmpMask = rem;
+	// if ((rem = mask % 16))
+	// 	tmpMask = rem;
+	// else if ((rem = mask % 8))
+	// 	tmpMask = rem;
+	// else if ((rem = mask % 4))
+	// 	tmpMask = rem;
+	// else if ((rem = mask % 2))
+	// 	tmpMask = rem;
 
-	for (i = 0; i < cnt; i++)
-		tmpMask *= 16;
-	pool->vmask_003[2] = tmpMask;
-	pool->vmask_003[1] = pool->vmask_003[0] - tmpMask;
+	// for (i = 0; i < cnt; i++)
+	// 	tmpMask *= 16;
+	// pool->vmask_003[2] = tmpMask;
+	// pool->vmask_003[1] = pool->vmask_003[0] - tmpMask;
 
 	return true;
 }
@@ -2368,7 +2405,7 @@ static bool configure_stratum_mining(struct pool *pool)
 		 "{\""STRATUM_VERSION_ROLLING".mask\": \"%x\", "
 		 "\""STRATUM_VERSION_ROLLING".min-bit-count\": %d"
 		 "}]}",
-	  swork_id++, 0xffffffff, 2);
+	  swork_id++, 0xffffffff, VMASK_BITS);
 
 	if (__stratum_send(pool, s, strlen(s)) != SEND_OK) {
 		applog(LOG_DEBUG, "Failed to send mining.configure");
@@ -2455,7 +2492,11 @@ static bool parse_notify(struct pool *pool, json_t *val)
 	ntime = __json_array_string(val, 7);
 	clean = json_is_true(json_array_get(val, 8));
 
-	get_vmask(pool, bbversion);
+	ret = get_vmask(pool, bbversion);
+	if (!ret) {
+		applog(LOG_ERR, "Failed to get vmask in parse_notify");
+		goto out;
+	}
 
 	if (!valid_ascii(job_id) || !valid_hex(prev_hash) || !valid_hex(coinbase1) ||
 	    !valid_hex(coinbase2) || !valid_hex(bbversion) || !valid_hex(nbit) ||

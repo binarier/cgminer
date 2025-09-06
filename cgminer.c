@@ -2571,36 +2571,47 @@ static void calc_midstate(struct pool *pool, struct work *work)
 	sha256_ctx ctx;
 
 	if (pool->vmask) {
-		/* This would only be set if the driver requested a vmask and
-		 * the pool has a valid version mask. */
-		memcpy(work->data, &(pool->vmask_001[2]), 4);
+
+		for (int i = 0; i < (1<<VMASK_BITS); i++) {
+			memcpy(work->data, &pool->vmask_versions[i], 4);
+			flip64(data32, work->data);
+			sha256_init(&ctx);
+			sha256_update(&ctx, data, 64);
+			cg_memcpy(work->midstates[i], ctx.h, 32);
+			endian_flip32(work->midstates[i], work->midstates[i]);
+		}
+
+		// /* This would only be set if the driver requested a vmask and
+		//  * the pool has a valid version mask. */
+		// memcpy(work->data, &(pool->vmask_001[2]), 4);
+		// flip64(data32, work->data);
+		// sha256_init(&ctx);
+		// sha256_update(&ctx, data, 64);
+		// cg_memcpy(work->midstates[1], ctx.h, 32);
+		// endian_flip32(work->midstates[1], work->midstates[1]);
+
+		// memcpy(work->data, &(pool->vmask_001[4]), 4);
+		// flip64(data32, work->data);
+		// sha256_init(&ctx);
+		// sha256_update(&ctx, data, 64);
+		// cg_memcpy(work->midstates[2], ctx.h, 32);
+		// endian_flip32(work->midstates[2], work->midstates[2]);
+
+		// memcpy(work->data, &(pool->vmask_001[8]), 4);
+		// flip64(data32, work->data);
+		// sha256_init(&ctx);
+		// sha256_update(&ctx, data, 64);
+		// cg_memcpy(work->midstates[3], ctx.h, 32);
+		// endian_flip32(work->midstates[3], work->midstates[3]);
+
+		// memcpy(work->data, &(pool->vmask_001[0]), 4);
+	} else {
 		flip64(data32, work->data);
 		sha256_init(&ctx);
 		sha256_update(&ctx, data, 64);
-		cg_memcpy(work->midstates[1], ctx.h, 32);
-		endian_flip32(work->midstates[1], work->midstates[1]);
-
-		memcpy(work->data, &(pool->vmask_001[4]), 4);
-		flip64(data32, work->data);
-		sha256_init(&ctx);
-		sha256_update(&ctx, data, 64);
-		cg_memcpy(work->midstates[2], ctx.h, 32);
-		endian_flip32(work->midstates[2], work->midstates[2]);
-
-		memcpy(work->data, &(pool->vmask_001[8]), 4);
-		flip64(data32, work->data);
-		sha256_init(&ctx);
-		sha256_update(&ctx, data, 64);
-		cg_memcpy(work->midstates[3], ctx.h, 32);
-		endian_flip32(work->midstates[3], work->midstates[3]);
-
-		memcpy(work->data, &(pool->vmask_001[0]), 4);
+		cg_memcpy(work->midstate, ctx.h, 32);
+		endian_flip32(work->midstate, work->midstate);
 	}
-	flip64(data32, work->data);
-	sha256_init(&ctx);
-	sha256_update(&ctx, data, 64);
-	cg_memcpy(work->midstate, ctx.h, 32);
-	endian_flip32(work->midstate, work->midstate);
 }
 
 /* Returns the current value of total_work and increments it */
@@ -7184,9 +7195,10 @@ static void *stratum_sthread(void *userdata)
 		mutex_unlock(&sshare_lock);
 
 		if (pool->vmask) {
+			uint32_t mv = bswap_32(pool->vmask_versions[work->micro_job_id]) & pool->vmask_mask;
 			snprintf(s, sizeof(s),
-				 "{\"params\": [\"%s\", \"%s\", \"%s\", \"%s\", \"%s\", \"%s\"], \"id\": %d, \"method\": \"mining.submit\"}",
-				pool->rpc_user, work->job_id, nonce2hex, work->ntime, noncehex, pool->vmask_002[work->micro_job_id], sshare->id);
+				 "{\"params\": [\"%s\", \"%s\", \"%s\", \"%s\", \"%s\", \"%08x\"], \"id\": %d, \"method\": \"mining.submit\"}",
+				pool->rpc_user, work->job_id, nonce2hex, work->ntime, noncehex, mv, sshare->id);
 		} else {
 			snprintf(s, sizeof(s),
 				"{\"params\": [\"%s\", \"%s\", \"%s\", \"%s\", \"%s\"], \"id\": %d, \"method\": \"mining.submit\"}",

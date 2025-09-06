@@ -1248,6 +1248,8 @@ struct stratum_work {
 #define RBUFSIZE 8192
 #define RECVSIZE (RBUFSIZE - 4)
 
+#define VMASK_BITS 3
+
 struct pool {
 	int pool_no;
 	int prio;
@@ -1268,9 +1270,11 @@ struct pool {
 
 	/* Vmask data */
 	bool vmask; /* Supports vmask */
-	uint32_t vmask_001[16];
-	char vmask_002[16][9];
-	int vmask_003[4];
+	// uint32_t vmask_001[16];
+	// char vmask_002[16][9];
+	// int vmask_003[4];
+	uint32_t vmask_versions[1<<VMASK_BITS];
+	uint32_t vmask_mask;
 
 	bool submit_fail;
 	bool idle;
@@ -1413,7 +1417,7 @@ struct work {
 	union
 	{
 		unsigned char	midstate[32];
-		unsigned char	midstates[4][32];
+		unsigned char	midstates[1<<VMASK_BITS][32];
 	};
 	unsigned char	target[32];
 	unsigned char	hash[32];
