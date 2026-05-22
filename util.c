@@ -2246,7 +2246,7 @@ static bool get_vmask(struct pool *pool, char *bbversion)
 	if (p < VMASK_BITS) {
 		applog(LOG_ERR, "Pool %d mask:0x%x is not valid, less than %d bits set.",
 			pool->pool_no, mask, VMASK_BITS);
-		return;
+		return false;
 	}
 
 	applog(LOG_DEBUG, "Pool %d bversion:0x%x.", pool->pool_no, bversion);
